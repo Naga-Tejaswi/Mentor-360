@@ -5,11 +5,35 @@ import {
   Eye,
   EyeOff,
   LockKeyhole,
+  Building2,
+  Landmark,
   Mail,
+  UserRound,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { landingPathForRole, useAuth } from "../auth/AuthContext.jsx";
 import BrandLogo from "../components/BrandLogo.jsx";
+
+const institutionalRoles = [
+  {
+    value: "Faculty/Mentor",
+    label: "Mentor",
+    description: "Manage assigned students and mentoring activities.",
+    Icon: UserRound,
+  },
+  {
+    value: "HOD",
+    label: "HOD",
+    description: "Monitor department mentors and student performance.",
+    Icon: Building2,
+  },
+  {
+    value: "Principal",
+    label: "Principal",
+    description: "Monitor institution-wide academic and mentoring activities.",
+    Icon: Landmark,
+  },
+];
 
 function loginErrorMessage(error) {
   if (error.response?.data?.message) return error.response.data.message;
@@ -28,16 +52,37 @@ export default function LoginPage({ roleMode = null }) {
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [institutionalRole, setInstitutionalRole] = useState("");
   const isStudent = roleMode === "student";
   const isAdmin = roleMode === "admin";
+  const isInstitutional = roleMode === "institutional";
+  const selectedRole = institutionalRoles.find((role) => role.value === institutionalRole);
+  const hasRoleSelectionError =
+    error === "Select Mentor, HOD, or Principal to continue.";
   const identifierLabel = "Institutional email";
-  const heading = isStudent ? "Student Portal" : isAdmin ? "Admin Portal" : "Welcome back";
+  const heading = isStudent
+    ? "Student Portal"
+    : isAdmin
+      ? "Admin Portal"
+      : isInstitutional
+        ? "Institutional Portal"
+        : "Welcome back";
   const subtitle = isStudent
     ? "Welcome back! Login to continue."
     : isAdmin
       ? "Secure administrator access."
+      : isInstitutional
+        ? "Choose your role and sign in with your institutional account."
       : "Sign in with your institutional account to continue.";
-  const submitLabel = isStudent ? "Login as Student" : isAdmin ? "Login as Admin" : "Sign in";
+  const submitLabel = isStudent
+    ? "Login as Student"
+    : isAdmin
+      ? "Login as Admin"
+      : isInstitutional
+        ? selectedRole
+          ? `Sign in as ${selectedRole.label}`
+          : "Sign in"
+        : "Sign in";
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -46,6 +91,10 @@ export default function LoginPage({ roleMode = null }) {
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedIdentifier);
     if (!isEmail) {
       setError("Enter a valid institutional email address.");
+      return;
+    }
+    if (isInstitutional && !institutionalRole) {
+      setError("Select Mentor, HOD, or Principal to continue.");
       return;
     }
     if (password.length < 8 || new TextEncoder().encode(password).length > 72) {
@@ -57,11 +106,15 @@ export default function LoginPage({ roleMode = null }) {
     try {
       const credentials = isStudent
         ? { identifier: normalizedIdentifier.toLowerCase(), password }
-        : { email: normalizedIdentifier.toLowerCase(), password };
+        : {
+            email: normalizedIdentifier.toLowerCase(),
+            password,
+            ...(isInstitutional ? { role: institutionalRole } : {}),
+          };
       const user = await signIn(credentials, roleMode);
       const requested = location.state?.from?.pathname;
       navigate(
-        requested && !["/", "/login", "/student-login", "/admin-login"].includes(requested)
+        requested && !["/", "/login", "/student-login", "/admin-login", "/administrator-login"].includes(requested)
           ? requested
           : landingPathForRole(user.role),
         { replace: true },
@@ -89,6 +142,37 @@ export default function LoginPage({ roleMode = null }) {
         {!roleMode && <div className="login-eyebrow">STUDENT SUPPORT WORKSPACE</div>}
         <h1 id="login-heading">{heading}</h1>
         <p className="login-intro">{subtitle}</p>
+
+        {isInstitutional && (
+          <fieldset
+            aria-describedby={hasRoleSelectionError ? "institutional-role-error" : undefined}
+            className="institutional-role-selector"
+          >
+            <legend>Select your role</legend>
+            <div className="institutional-role-options">
+              {institutionalRoles.map(({ value, label, description, Icon }) => (
+                <label
+                  className={`institutional-role-card${institutionalRole === value ? " is-selected" : ""}`}
+                  key={value}
+                >
+                  <input
+                    checked={institutionalRole === value}
+                    name="institutional-role"
+                    onChange={() => {
+                      setInstitutionalRole(value);
+                      setError("");
+                    }}
+                    type="radio"
+                    value={value}
+                  />
+                  <Icon aria-hidden="true" className="institutional-role-icon" size={19} />
+                  <span className="institutional-role-name">{label}</span>
+                  <span className="institutional-role-description">{description}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
 
         <form className="login-form" noValidate onSubmit={handleSubmit}>
           <label htmlFor="login-email">{isStudent ? "Student email" : identifierLabel}</label>
@@ -128,7 +212,11 @@ export default function LoginPage({ roleMode = null }) {
           </div>
           <div className="login-forgot-row"><Link to="/forgot-password">Forgot password?</Link></div>
           {error && (
-            <div className="login-error" role="alert">
+            <div
+              className="login-error"
+              id={hasRoleSelectionError ? "institutional-role-error" : undefined}
+              role="alert"
+            >
               {error}
             </div>
           )}
@@ -139,14 +227,18 @@ export default function LoginPage({ roleMode = null }) {
         </form>
         <div className="login-security">
           <LockKeyhole aria-hidden="true" size={14} />
-          {isAdmin ? "Administrator access is provisioned by your institution" : "Protected institutional access"}
+          {isAdmin
+            ? "Administrator access is provisioned by your institution"
+            : "Protected institutional access"}
         </div>
         <div className="login-switch-link">
           {isStudent
-            ? <>Administrator? <Link to="/admin-login">Admin login</Link></>
+            ? <>Institutional user? <Link to="/admin-login">Institutional login</Link> · <Link to="/administrator-login">Admin login</Link></>
             : isAdmin
-              ? <>Student? <Link to="/student-login">Student login</Link></>
-              : <>Choose a portal: <Link to="/student-login">Student login</Link> · <Link to="/admin-login">Admin login</Link></>}
+              ? <>Student? <Link to="/student-login">Student login</Link> · <Link to="/admin-login">Institutional login</Link></>
+              : isInstitutional
+                ? <>Student? <Link to="/student-login">Student login</Link> · Administrator? <Link to="/administrator-login">Admin login</Link></>
+                : <>Choose a portal: <Link to="/student-login">Student login</Link> · <Link to="/admin-login">Institutional login</Link></>}
         </div>
       </section>
       <div aria-hidden="true" className="login-decoration login-decoration--one" />

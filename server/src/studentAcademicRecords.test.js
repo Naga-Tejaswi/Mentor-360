@@ -112,9 +112,15 @@ test("student academic self-service is authenticated, role-limited, and ignores 
       semester: 1,
       internalMarks: 25,
       maxMarks: 30,
+      assignmentMarks: null,
+      assignmentMaxMarks: null,
       assignmentsCompleted: null,
       assignmentsTotal: null,
+      practicalMarks: null,
+      practicalMaxMarks: null,
       backlog: false,
+      academicRemarks: null,
+      improvementRecommendations: null,
     });
     assert.deepEqual(ownRecords.body.data.semesterResults[0], {
       id: "64b000000000000000000031",

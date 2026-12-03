@@ -96,7 +96,19 @@ describe("Phase 5 academic records backend", () => {
         keys.semester === 1 &&
         options.unique,
     ));
-    for (const field of ["internalMarks", "maxMarks", "assignmentsCompleted", "assignmentsTotal", "backlog"]) {
+    for (const field of [
+      "internalMarks",
+      "maxMarks",
+      "assignmentMarks",
+      "assignmentMaxMarks",
+      "assignmentsCompleted",
+      "assignmentsTotal",
+      "practicalMarks",
+      "practicalMaxMarks",
+      "backlog",
+      "academicRemarks",
+      "improvementRecommendations",
+    ]) {
       assert.equal(AcademicRecord.schema.path(field).defaultValue, undefined);
     }
   });
@@ -132,6 +144,54 @@ describe("Phase 5 academic records backend", () => {
     }).semesterResults[0].remarks, "Verified");
   });
 
+  it("validates assignment and practical marks against their recorded maximums", () => {
+    const valid = validateAcademicPayload({
+      records: [{
+        subjectId: ids.subject,
+        semester: 2,
+        assignmentMarks: 18.5,
+        assignmentMaxMarks: 20,
+        assignmentsCompleted: 4,
+        assignmentsTotal: 5,
+        practicalMarks: 27,
+        practicalMaxMarks: 30,
+        academicRemarks: "Consistent progress",
+        improvementRecommendations: "Continue lab practice",
+      }],
+      semesterResults: [],
+    });
+    assert.equal(valid.error, undefined);
+    assert.equal(valid.records[0].practicalMarks, 27);
+    assert.equal(valid.records[0].assignmentsCompleted, 4);
+
+    assert.match(validateAcademicPayload({
+      records: [{
+        subjectId: ids.subject,
+        semester: 2,
+        assignmentMarks: 21,
+        assignmentMaxMarks: 20,
+      }],
+      semesterResults: [],
+    }).error, /assignmentMarks cannot exceed assignmentMaxMarks/i);
+    assert.match(validateAcademicPayload({
+      records: [{
+        subjectId: ids.subject,
+        semester: 2,
+        practicalMarks: 31,
+        practicalMaxMarks: 30,
+      }],
+      semesterResults: [],
+    }).error, /practicalMarks cannot exceed practicalMaxMarks/i);
+    assert.match(validateAcademicPayload({
+      records: [{
+        subjectId: ids.subject,
+        semester: 2,
+        improvementRecommendations: "a".repeat(1001),
+      }],
+      semesterResults: [],
+    }).error, /1000 characters or fewer/i);
+  });
+
   it("plans an audit event for each academic record change and none for unchanged values", () => {
     const existing = [{
       _id: "64b000000000000000000030",
@@ -165,6 +225,40 @@ describe("Phase 5 academic records backend", () => {
       "academic.semester-result.create",
       "academic.backlog-count.update",
     ]);
+    assert.deepEqual(changed[0].metadata, {
+      before: {
+        subjectId: ids.subject,
+        semester: 1,
+        internalMarks: 8,
+        maxMarks: 10,
+        assignmentMarks: null,
+        assignmentMaxMarks: null,
+        assignmentsCompleted: null,
+        assignmentsTotal: null,
+        practicalMarks: null,
+        practicalMaxMarks: null,
+        backlog: null,
+        academicRemarks: null,
+        improvementRecommendations: null,
+        previousPerformance: null,
+      },
+      after: {
+        subjectId: ids.subject,
+        semester: 1,
+        internalMarks: 9,
+        maxMarks: 10,
+        assignmentMarks: null,
+        assignmentMaxMarks: null,
+        assignmentsCompleted: null,
+        assignmentsTotal: null,
+        practicalMarks: null,
+        practicalMaxMarks: null,
+        backlog: null,
+        academicRemarks: null,
+        improvementRecommendations: null,
+        previousPerformance: null,
+      },
+    });
   });
 
   it("writes multiple academic audit events with ordered session-aware Mongoose create", async () => {
@@ -254,19 +348,25 @@ describe("Phase 5 academic records backend", () => {
     const other = { ...self, _id: ids.otherStudent };
     assert.equal(await canAccessAcademicStudent(self, student), true);
     assert.equal(await canAccessAcademicStudent(other, student), false);
-    assert.equal(canEditAcademic(self, student), false);
+    assert.equal(await canEditAcademic(self, student), false);
 
-    const assigned = await canAccessAcademicStudent(
-      { _id: "64b000000000000000000004", role: "Faculty/Mentor", department: ids.department },
-      student,
-      { exists: async () => ({ _id: "assignment" }) },
-    );
+    const mentor = {
+      _id: "64b000000000000000000004",
+      role: "Faculty/Mentor",
+      department: ids.department,
+    };
+    const assignmentModel = { exists: async () => ({ _id: "assignment" }) };
+    const assigned = await canAccessAcademicStudent(mentor, student, assignmentModel);
     assert.equal(assigned, true);
-    assert.equal(await canRecordAttendance(
-      { _id: "64b000000000000000000004", role: "Faculty/Mentor", department: ids.department },
-      student,
-      { exists: async () => null },
-    ), false);
+    assert.equal(await canEditAcademic(mentor, student, assignmentModel), true);
+    assert.equal(await canRecordAttendance(mentor, student, assignmentModel), true);
+    assert.equal(await canEditAcademic(mentor, student, { exists: async () => null }), false);
+    assert.equal(await canRecordAttendance(mentor, student, { exists: async () => null }), false);
+
+    const principal = { role: "Principal" };
+    assert.equal(await canAccessAcademicStudent(principal, student), true);
+    assert.equal(await canEditAcademic(principal, student), false);
+    assert.equal(await canRecordAttendance(principal, student), false);
   });
 
   it("resolves a student through either the Student profile ID or linked User ID", async () => {
@@ -329,6 +429,16 @@ describe("Phase 5 academic records backend", () => {
       .get("/api/attendance/management/students")
       .set("Cookie", `mentor_session=${signAccessToken(user)}`);
     assert.equal(forbidden.status, 403);
+
+    user.role = "Principal";
+    const csrf = await request(app).get("/api/auth/csrf");
+    const principalWrite = await request(app)
+      .post("/api/attendance/management")
+      .set("Cookie", `mentor_session=${signAccessToken(user)}; ${csrf.headers["set-cookie"][0].split(";")[0]}`)
+      .set("X-CSRF-Token", csrf.body.csrfToken)
+      .send({});
+    assert.equal(principalWrite.status, 403);
+    assert.match(principalWrite.body.message, /permission to record group attendance/i);
   });
 
   it("validates department-scoped subject creation inputs", () => {

@@ -420,6 +420,66 @@ describe("API", () => {
     assert.equal(studentPortal.status, 403);
   });
 
+  it("authenticates institutional users only when the selected role matches their database role", async () => {
+    const csrf = await csrfCookie();
+    const validRoles = [
+      { email: "mentor@institution.edu", role: "Faculty/Mentor" },
+      { email: "hod@institution.edu", role: "HOD" },
+      { email: "principal@institution.edu", role: "Principal" },
+    ];
+
+    for (const { email, role } of validRoles) {
+      const response = await request(app)
+        .post("/api/auth/institution-login")
+        .set("Cookie", csrf.cookie)
+        .set("X-CSRF-Token", csrf.token)
+        .send({ email, password: "correct-horse-battery", role });
+      assert.equal(response.status, 200);
+      assert.equal(response.body.user.role, role);
+      assert.equal("passwordHash" in response.body.user, false);
+      assert.ok(response.headers["set-cookie"].some((value) => value.startsWith("mentor_session=")));
+    }
+
+    const mismatchedRole = await request(app)
+      .post("/api/auth/institution-login")
+      .set("Cookie", csrf.cookie)
+      .set("X-CSRF-Token", csrf.token)
+      .send({
+        email: "mentor@institution.edu",
+        password: "correct-horse-battery",
+        role: "Principal",
+      });
+    assert.equal(mismatchedRole.status, 403);
+    assert.match(mismatchedRole.body.message, /selected role does not match/i);
+    assert.equal(
+      mismatchedRole.headers["set-cookie"]?.some((value) => value.startsWith("mentor_session=")) ?? false,
+      false,
+    );
+
+    const studentAccount = await request(app)
+      .post("/api/auth/institution-login")
+      .set("Cookie", csrf.cookie)
+      .set("X-CSRF-Token", csrf.token)
+      .send({
+        email: "student@institution.edu",
+        password: "correct-horse-battery",
+        role: "Faculty/Mentor",
+      });
+    assert.equal(studentAccount.status, 403);
+    assert.match(studentAccount.body.message, /student accounts must use student login/i);
+
+    const invalidRole = await request(app)
+      .post("/api/auth/institution-login")
+      .set("Cookie", csrf.cookie)
+      .set("X-CSRF-Token", csrf.token)
+      .send({
+        email: "mentor@institution.edu",
+        password: "correct-horse-battery",
+        role: "Admin",
+      });
+    assert.equal(invalidRole.status, 400);
+  });
+
   it("serves and updates only the authenticated student's own profile fields", async () => {
     const originalStudentFindOne = Student.findOne;
     const unauthenticatedUpdate = await request(app)
@@ -1099,7 +1159,7 @@ describe("API", () => {
       .get(`/api/students/${ids.otherStudent}`)
       .set("Cookie", session.cookie);
 
-    assert.equal(own.status, 200);
+    assert.equal(own.status, 200, JSON.stringify(own.body));
     assert.equal(own.body.student.id, ids.student);
     assert.equal("passwordHash" in own.body.student, false);
     assert.equal(other.status, 403);

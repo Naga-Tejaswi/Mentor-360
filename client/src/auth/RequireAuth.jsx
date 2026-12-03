@@ -17,8 +17,12 @@ export function RequireAuth({ children, roles }) {
     const loginPath = roles?.length === 1 && roles[0] === "Student"
       ? "/student-login"
       : roles?.length === 1 && roles[0] === "Admin"
-        ? "/admin-login"
-        : "/login";
+        ? "/administrator-login"
+        : roles?.length && roles.every((role) =>
+            ["Faculty/Mentor", "HOD", "Principal"].includes(role),
+          )
+          ? "/admin-login"
+          : "/";
     return <Navigate replace state={{ from: location }} to={loginPath} />;
   }
   if (roles && !roles.includes(user.role)) {

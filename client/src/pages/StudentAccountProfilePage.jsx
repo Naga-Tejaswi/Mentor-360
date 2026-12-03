@@ -425,6 +425,14 @@ export default function StudentAccountProfilePage() {
             <span>Account created</span>
             <strong>{formatDate(profile.accountCreatedAt)}</strong>
           </div>
+          <div className="account-profile-created">
+            <span>Account status</span>
+            <strong>{display(profile.accountStatus)}</strong>
+          </div>
+          <div className="account-profile-created">
+            <span>Last login</span>
+            <strong>{profile.lastLoginAt ? formatDate(profile.lastLoginAt) : "Not available"}</strong>
+          </div>
         </section>
 
         <section aria-labelledby="password-security-title" className="account-profile-panel">

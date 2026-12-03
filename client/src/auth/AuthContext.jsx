@@ -88,9 +88,9 @@ export function useAuth() {
 export function landingPathForRole(role) {
   return {
     Admin: "/admin/dashboard",
-    Principal: "/principal",
-    HOD: "/hod",
-    "Faculty/Mentor": "/mentor",
+    Principal: "/principal/dashboard",
+    HOD: "/hod/dashboard",
+    "Faculty/Mentor": "/mentor/dashboard",
     Student: "/student/dashboard",
   }[role] ?? "/forbidden";
 }

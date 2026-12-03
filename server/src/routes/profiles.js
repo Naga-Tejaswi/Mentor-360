@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { createHash, randomBytes } from "node:crypto";
 import mongoose from "mongoose";
+import AcademicSettings from "../models/AcademicSettings.js";
 import AuditLog from "../models/AuditLog.js";
+import AcademicRecord from "../models/AcademicRecord.js";
 import Department from "../models/Department.js";
 import Faculty from "../models/Faculty.js";
 import MentorAssignment from "../models/MentorAssignment.js";
@@ -10,8 +12,11 @@ import Student from "../models/Student.js";
 import StudentAcademicSummary from "../models/StudentAcademicSummary.js";
 import User from "../models/User.js";
 import { createNotification } from "../services/notifications.js";
+import AttendanceRecord from "../models/AttendanceRecord.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { requireCsrf } from "../middleware/csrf.js";
+import { canAccessDepartment } from "../middleware/authorization.js";
+import { canAccessStudent, normalizeRole, requirePermission } from "../middleware/rbac.js";
 
 const router = Router();
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -34,8 +39,9 @@ const facultyFields = [
 ];
 
 export function canManageDepartment(user, departmentId) {
-  if (user?.role === "Admin") return true;
-  return user?.role === "HOD" &&
+  const role = normalizeRole(user?.role);
+  if (role === "ADMIN") return true;
+  return role === "HOD" &&
     user.department != null &&
     departmentId != null &&
     user.department.toString() === departmentId.toString();
@@ -109,10 +115,12 @@ export function studentListSort(sortBy = "name", sortOrder = "asc") {
     name: "fullName",
     registration: "studentId",
     year: "academicYear",
+    semester: "semester",
+    section: "section",
     createdAt: "createdAt",
     updatedAt: "updatedAt",
   };
-  if (!Object.hasOwn(sortFields, sortBy)) return { error: "sortBy must be name, registration, year, createdAt, or updatedAt." };
+  if (!Object.hasOwn(sortFields, sortBy)) return { error: "sortBy must be name, registration, year, semester, section, createdAt, or updatedAt." };
   if (!["asc", "desc"].includes(sortOrder)) return { error: "sortOrder must be asc or desc." };
   return { sort: { [sortFields[sortBy]]: sortOrder === "asc" ? 1 : -1, _id: 1 } };
 }
@@ -536,6 +544,23 @@ async function getScopedProfile(Profile, id, request, response, entityName) {
   return profile;
 }
 
+async function getDepartmentProfileForRead(Profile, id, request, response, entityName) {
+  if (!objectId(id)) {
+    fail(response, 404, `${entityName} not found.`);
+    return null;
+  }
+  const profile = await Profile.findById(id).populate("user", "name email status");
+  if (!profile) {
+    fail(response, 404, `${entityName} not found.`);
+    return null;
+  }
+  if (!canAccessDepartment(request.authUser, profile.department)) {
+    fail(response, 403, "You do not have access to this department.");
+    return null;
+  }
+  return profile;
+}
+
 function queryFilter(request, response) {
   const departmentFilter = queryDepartmentFilter(request, response);
   if (!departmentFilter) return null;
@@ -551,9 +576,30 @@ function queryFilter(request, response) {
 }
 
 function queryDepartmentFilter(request, response) {
-  if (request.authUser.role === "Admin" && request.query.departmentId === undefined) return {};
-  const departmentId = departmentForRequest(request, response, request.query.departmentId);
-  return departmentId ? { department: departmentId } : null;
+  const role = normalizeRole(request.authUser.role);
+  const ownDepartment = idOf(request.authUser.department);
+  const requestedDepartment = request.query.departmentId;
+  if (!["ADMIN", "PRINCIPAL", "HOD", "MENTOR"].includes(role)) {
+    fail(response, 403, "You do not have permission to access department records.");
+    return null;
+  }
+  if (["HOD", "MENTOR"].includes(role)) {
+    if (!objectId(ownDepartment)) {
+      fail(response, 403, "Your account must be assigned to a valid department.");
+      return null;
+    }
+    if (requestedDepartment !== undefined && requestedDepartment !== ownDepartment) {
+      fail(response, 403, "You can only access your own department.");
+      return null;
+    }
+    return { department: ownDepartment };
+  }
+  if (requestedDepartment === undefined) return {};
+  if (!objectId(requestedDepartment)) {
+    fail(response, 400, "departmentId must be a valid department ID.");
+    return null;
+  }
+  return { department: requestedDepartment };
 }
 
 export function parseCsv(text) {
@@ -628,26 +674,78 @@ export async function reserveFacultyCapacity(FacultyModel, facultyId, department
 router.use((request, response, next) => {
   const isProfilePath = /^\/(?:students(?:\/|$)|faculty(?:\/|$)|assignments(?:\/|$)|mentor-assignments(?:\/|$))/.test(request.path);
   if (!isProfilePath) return next();
-  const legacyStudentRead = request.method === "GET" && /^\/students\/[^/]+$/.test(request.path);
   return requireAuth(request, response, () => {
     const continueRequest = () => {
       if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return next();
       return requireCsrf(request, response, next);
     };
-    if (legacyStudentRead) return continueRequest();
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method)) {
+      return requireRole("Admin", "Principal", "HOD", "Faculty/Mentor", "Student")(request, response, continueRequest);
+    }
+    if (request.method === "PATCH" && /^\/students\/[^/]+$/.test(request.path)) {
+      return requireRole("Admin", "HOD", "Faculty/Mentor")(request, response, () => {
+        if (normalizeRole(request.authUser.role) === "MENTOR") {
+          return requirePermission("student:assigned:profile:update")(request, response, continueRequest);
+        }
+        return continueRequest();
+      });
+    }
+    if (request.method === "POST" && request.path === "/students") {
+      return requireRole("Admin", "HOD", "Faculty/Mentor")(request, response, () => {
+        if (normalizeRole(request.authUser.role) === "MENTOR") {
+          return requirePermission("student:assigned:provision")(request, response, continueRequest);
+        }
+        return continueRequest();
+      });
+    }
     return requireRole("Admin", "HOD")(request, response, continueRequest);
   });
 });
 
 router.get("/students", async (request, response) => {
   const allowedQuery = new Set([
-    "page", "limit", "departmentId", "status", "academicYear", "section",
+    "page", "limit", "departmentId", "status", "academicYear", "semester", "section",
     "search", "mentorId", "sortBy", "sortOrder",
   ]);
   const unsupported = Object.keys(request.query).find((key) => !allowedQuery.has(key));
   if (unsupported) return fail(response, 400, `Unsupported student filter: ${unsupported}.`);
-  const filter = queryDepartmentFilter(request, response);
-  if (!filter) return;
+  const role = normalizeRole(request.authUser.role);
+  const filter = {};
+  const scopeFilter = {};
+  if (["ADMIN", "PRINCIPAL"].includes(role)) {
+    if (request.query.departmentId !== undefined) {
+      if (!objectId(request.query.departmentId)) return fail(response, 400, "departmentId must be a valid department ID.");
+      filter.department = request.query.departmentId;
+      scopeFilter.department = request.query.departmentId;
+    }
+  } else if (role === "HOD" || role === "MENTOR") {
+    const departmentId = idOf(request.authUser.department);
+    if (!objectId(departmentId)) return fail(response, 403, "Your account must be assigned to a valid department.");
+    if (request.query.departmentId !== undefined && request.query.departmentId !== departmentId) {
+      return fail(response, 403, "You can only view students in your own department.");
+    }
+    filter.department = departmentId;
+    scopeFilter.department = departmentId;
+  } else {
+    return fail(response, 403, "You do not have permission to list student profiles.");
+  }
+  if (role === "MENTOR") {
+    const assignments = await MentorAssignment.find({
+      mentor: request.authUser._id,
+      department: request.authUser.department,
+      active: true,
+    }).select("student studentProfile").lean();
+    const assignedStudentIds = assignments.map(({ studentProfile }) => studentProfile).filter(Boolean);
+    const assignedUserIds = assignments.map(({ student }) => student).filter(Boolean);
+    const assignedStudents = {
+      $or: [
+        { _id: { $in: assignedStudentIds } },
+        { user: { $in: assignedUserIds } },
+      ],
+    };
+    filter.$and = [...(filter.$and ?? []), assignedStudents];
+    scopeFilter.$and = [assignedStudents];
+  }
   if (request.query.status !== undefined) {
     if (!["active", "inactive"].includes(request.query.status)) {
       return fail(response, 400, "status must be active or inactive.");
@@ -665,6 +763,12 @@ router.get("/students", async (request, response) => {
       return fail(response, 400, "academicYear must be an integer from 1 to 10.");
     }
     filter.academicYear = Number(request.query.academicYear);
+  }
+  if (request.query.semester !== undefined) {
+    if (!/^\d+$/.test(request.query.semester) || Number(request.query.semester) < 1 || Number(request.query.semester) > 20) {
+      return fail(response, 400, "semester must be an integer from 1 to 20.");
+    }
+    filter.semester = Number(request.query.semester);
   }
   if (request.query.section !== undefined) {
     if (typeof request.query.section !== "string" || request.query.section.length > 40) {
@@ -703,8 +807,7 @@ router.get("/students", async (request, response) => {
   const listSort = studentListSort(request.query.sortBy, request.query.sortOrder);
   if (listSort.error) return fail(response, 400, listSort.error);
   const { page, limit, skip } = pageArgs(request.query);
-  const scopeFilter = filter.department ? { department: filter.department } : {};
-  const [students, total, scopeTotal, sections, accountStatusCounts] = await Promise.all([
+  const [students, total, scopeTotal, sections, semesters, accountStatusCounts] = await Promise.all([
     Student.find(filter)
       .populate("user", "name email status")
       .populate("department", "name code")
@@ -715,6 +818,7 @@ router.get("/students", async (request, response) => {
     Student.countDocuments(filter),
     Student.countDocuments(scopeFilter),
     Student.distinct("section", scopeFilter),
+    Student.distinct("semester", scopeFilter),
     Student.aggregate([
       { $match: scopeFilter },
       {
@@ -732,6 +836,73 @@ router.get("/students", async (request, response) => {
   const accountCounts = Object.fromEntries(accountStatusCounts.map(({ _id, count }) => [_id, count]));
   const studentProfileIds = students.map(({ _id }) => _id);
   const studentUserIds = students.map(({ user }) => idOf(user));
+  const [attendanceRows, semesterResults, academicRows] = studentProfileIds.length
+    ? await Promise.all([
+        AttendanceRecord.aggregate([
+          { $match: { student: { $in: studentProfileIds } } },
+          {
+            $group: {
+              _id: "$student",
+              totalClasses: { $sum: 1 },
+              attendedClasses: { $sum: { $cond: ["$attended", 1, 0] } },
+            },
+          },
+        ]),
+        SemesterResult.find({ student: { $in: studentProfileIds } })
+          .sort({ student: 1, academicYear: -1, semester: -1 })
+          .lean(),
+        AcademicRecord.aggregate([
+          { $match: { student: { $in: studentProfileIds } } },
+          {
+            $group: {
+              _id: "$student",
+              internalMarks: { $sum: { $ifNull: ["$internalMarks", 0] } },
+              maximumMarks: { $sum: { $ifNull: ["$maxMarks", 0] } },
+              recordedSubjects: {
+                $sum: {
+                  $cond: [
+                    { $and: [{ $isNumber: "$internalMarks" }, { $isNumber: "$maxMarks" }] },
+                    1,
+                    0,
+                  ],
+                },
+              },
+            },
+          },
+        ]),
+      ])
+    : [[], [], []];
+  const attendanceByStudent = new Map(attendanceRows.map((row) => [
+    idOf(row._id),
+    row.totalClasses > 0
+      ? Math.round((row.attendedClasses / row.totalClasses) * 10000) / 100
+      : null,
+  ]));
+  const resultByStudent = new Map();
+  for (const row of academicRows) {
+    if (row.recordedSubjects > 0 && row.maximumMarks > 0) {
+      resultByStudent.set(idOf(row._id), {
+        percentage: Math.round((row.internalMarks / row.maximumMarks) * 10000) / 100,
+        sgpa: null,
+        cgpa: null,
+        source: "recorded_internal_marks",
+      });
+    }
+  }
+  for (const result of semesterResults) {
+    const key = idOf(result.student);
+    if (!resultByStudent.has(key)) {
+      resultByStudent.set(key, {
+        academicYear: result.academicYear,
+        semester: result.semester,
+        percentage: result.percentage ?? null,
+        sgpa: result.sgpa ?? null,
+        cgpa: result.cgpa ?? null,
+        result: result.result ?? null,
+        source: "semester_result",
+      });
+    }
+  }
   const assignments = studentProfileIds.length
     ? await MentorAssignment.find({
         active: true,
@@ -759,6 +930,8 @@ router.get("/students", async (request, response) => {
   }
   const items = students.map((student) => ({
     ...safeStudent(student),
+    attendancePercentage: attendanceByStudent.get(idOf(student._id)) ?? null,
+    academicPerformance: resultByStudent.get(idOf(student._id)) ?? null,
     assignedMentor: assignmentByStudent.get(idOf(student._id)) ??
       assignmentByStudent.get(idOf(student.user)) ?? null,
   }));
@@ -771,6 +944,7 @@ router.get("/students", async (request, response) => {
     },
     filterOptions: {
       sections: sections.sort((left, right) => left.localeCompare(right)),
+      semesters: semesters.sort((left, right) => left - right),
     },
   });
 });
@@ -889,9 +1063,46 @@ router.post("/students/import", async (request, response) => {
 });
 
 router.post("/students", async (request, response) => {
-  const error = validateStudentCreationBody(request.body);
+  const mentorOnly = normalizeRole(request.authUser.role) === "MENTOR";
+  const mentorDepartmentId = idOf(request.authUser.department);
+  if (mentorOnly && !objectId(mentorDepartmentId)) {
+    return fail(response, 403, "Your account must be assigned to a valid department.");
+  }
+  const validationBody = mentorOnly && request.body?.departmentId === undefined
+    ? { ...request.body, departmentId: mentorDepartmentId }
+    : request.body;
+  const error = validateStudentCreationBody(validationBody);
   if (error) return fail(response, 400, error);
-  const departmentId = departmentForRequest(request, response, request.body.departmentId);
+  let departmentId;
+  let faculty;
+  if (mentorOnly) {
+    departmentId = idOf(request.authUser.department);
+    if (!objectId(departmentId)) return fail(response, 403, "Your account must be assigned to a valid department.");
+    if (request.body.departmentId !== undefined && request.body.departmentId !== departmentId) {
+      return fail(response, 403, "You can only create students in your own department.");
+    }
+    if (request.body.userId) return fail(response, 403, "Mentors cannot link an existing login account to a student profile.");
+    if (request.body.status === "inactive") return fail(response, 400, "New mentor-assigned students must have an active account.");
+    faculty = await Faculty.findOne({
+      user: request.authUser._id,
+      department: departmentId,
+      status: "active",
+      mentorAvailability: true,
+    });
+    if (!faculty) return fail(response, 403, "An active, available faculty profile is required to add an assigned student.");
+    if (request.body.mentorId && request.body.mentorId !== idOf(faculty._id)) {
+      return fail(response, 403, "You can only assign a newly created student to yourself.");
+    }
+    const academicSettings = await AcademicSettings.findOne()
+      .sort({ updatedAt: -1 })
+      .select("enrollmentStatus")
+      .lean();
+    if (academicSettings?.enrollmentStatus === "closed") {
+      return fail(response, 403, "Student enrollment is currently closed.");
+    }
+  } else {
+    departmentId = departmentForRequest(request, response, request.body.departmentId);
+  }
   if (!departmentId) return;
   if (!(await validateDepartment(departmentId))) return fail(response, 400, "Select an existing active department.");
   const studentId = request.body.studentId.trim().toUpperCase();
@@ -900,8 +1111,7 @@ router.post("/students", async (request, response) => {
     return fail(response, 409, "A student with this registration number or institutional email already exists.");
   }
   const status = request.body.status ?? "active";
-  let faculty;
-  if (request.body.mentorId) {
+  if (!mentorOnly && request.body.mentorId) {
     faculty = await scopedFaculty(request.body.mentorId, departmentId, request, response);
     if (!faculty) return;
   }
@@ -1004,7 +1214,10 @@ router.get("/students/:studentId", async (request, response, next) => {
     .populate("user", "name email status")
     .populate("department", "name code");
   if (!student) return next();
-  if (!canManageDepartment(request.authUser, student.department)) {
+  if (
+    !canManageDepartment(request.authUser, student.department) &&
+    !(await canAccessStudent(request.authUser, student))
+  ) {
     fail(response, 403, "You do not have access to this department.");
     return;
   }
@@ -1043,13 +1256,30 @@ router.get("/students/:studentId", async (request, response, next) => {
 });
 
 router.patch("/students/:studentId", async (request, response) => {
-  const allowed = studentFields.filter((field) => field !== "userId");
-  const error = validateStudentBody(request.body, true);
+  const mentorOnly = normalizeRole(request.authUser.role) === "MENTOR";
+  const allowed = mentorOnly
+    ? ["fullName", "profileInfo", "academicYear", "semester", "section"]
+    : studentFields.filter((field) => field !== "userId");
+  const error = validateStudentBody(request.body, true, allowed);
   if (error) return fail(response, 400, error);
   const unknown = Object.keys(request.body ?? {}).find((key) => !allowed.includes(key));
   if (unknown) return fail(response, 400, `Unsupported field: ${unknown}.`);
-  const student = await getScopedProfile(Student, request.params.studentId, request, response, "Student");
+  if (mentorOnly && request.body.profileInfo) {
+    const permittedProfileFields = new Set(["personalEmail", "phoneNumber", "phone", "address"]);
+    const unsupportedProfileField = Object.keys(request.body.profileInfo)
+      .find((field) => !permittedProfileFields.has(field));
+    if (unsupportedProfileField) {
+      return fail(response, 400, `Mentors cannot update profileInfo.${unsupportedProfileField}.`);
+    }
+  }
+  const student = mentorOnly
+    ? await Student.findById(request.params.studentId)
+      .populate("user", "name email status")
+    : await getScopedProfile(Student, request.params.studentId, request, response, "Student");
   if (!student) return;
+  if (mentorOnly && !(await canAccessStudent(request.authUser, student))) {
+    return fail(response, 403, "You can only update students currently assigned to you.");
+  }
   const update = {};
   for (const field of allowed) {
     if (request.body[field] !== undefined) update[field] = request.body[field];
@@ -1335,8 +1565,14 @@ router.post("/faculty", async (request, response) => {
 });
 
 router.get("/faculty/:facultyId/workload", async (request, response) => {
-  const faculty = await getScopedProfile(Faculty, request.params.facultyId, request, response, "Faculty");
+  const faculty = await getDepartmentProfileForRead(Faculty, request.params.facultyId, request, response, "Faculty");
   if (!faculty) return;
+  if (
+    normalizeRole(request.authUser.role) === "MENTOR" &&
+    idOf(faculty.user) !== idOf(request.authUser._id)
+  ) {
+    return fail(response, 403, "Mentors can only view their own workload.");
+  }
   const assignments = await MentorAssignment.find({ facultyProfile: faculty._id, active: true })
     .populate("studentProfile", "studentId fullName academicYear semester section")
     .lean();
@@ -1355,7 +1591,7 @@ router.get("/faculty/:facultyId", async (request, response, next) => {
   if (!objectId(request.params.facultyId)) return next();
   const faculty = await Faculty.findById(request.params.facultyId).populate("user", "name email");
   if (!faculty) return next();
-  if (!canManageDepartment(request.authUser, faculty.department)) {
+  if (!canAccessDepartment(request.authUser, faculty.department)) {
     fail(response, 403, "You do not have access to this department.");
     return;
   }
@@ -1610,6 +1846,9 @@ async function createAssignment(request, student, faculty, assignmentDate = new 
 }
 
 router.get("/assignments/unassigned", async (request, response) => {
+  if (!["Admin", "HOD"].includes(request.authUser.role)) {
+    return fail(response, 403, "Only administrators and HODs can review unassigned students.");
+  }
   const departmentFilter = queryDepartmentFilter(request, response);
   if (!departmentFilter) return;
   const [profiles, legacyAssignments] = await Promise.all([
@@ -1630,6 +1869,14 @@ async function listAssignments(request, response, requestedFacultyId = request.q
   const departmentFilter = queryDepartmentFilter(request, response);
   if (!departmentFilter) return;
   const filter = { ...departmentFilter };
+  if (normalizeRole(request.authUser.role) === "MENTOR") {
+    const ownFaculty = await Faculty.findOne({ user: request.authUser._id }).select("_id");
+    if (!ownFaculty) return fail(response, 403, "A faculty profile is required to view mentor assignments.");
+    if (requestedFacultyId && requestedFacultyId !== idOf(ownFaculty._id)) {
+      return fail(response, 403, "Mentors can only view their own assignments.");
+    }
+    filter.mentor = request.authUser._id;
+  }
   if (request.query.active !== undefined) {
     if (!["true", "false"].includes(request.query.active)) return fail(response, 400, "active must be true or false.");
     filter.active = request.query.active === "true";

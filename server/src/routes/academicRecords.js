@@ -17,6 +17,11 @@ import {
 } from "../services/supportRisk.js";
 import { requireAuth } from "../middleware/auth.js";
 import { requireCsrf } from "../middleware/csrf.js";
+import {
+  canAccessStudent,
+  hasPermission,
+  normalizeRole,
+} from "../middleware/rbac.js";
 import { parseCsv } from "./profiles.js";
 import {
   calculateAttendanceMetrics,
@@ -27,9 +32,15 @@ const router = Router();
 const academicRecordFields = [
   "internalMarks",
   "maxMarks",
+  "assignmentMarks",
+  "assignmentMaxMarks",
   "assignmentsCompleted",
   "assignmentsTotal",
+  "practicalMarks",
+  "practicalMaxMarks",
   "backlog",
+  "academicRemarks",
+  "improvementRecommendations",
   "previousPerformance",
 ];
 const previousPerformanceFields = [
@@ -91,42 +102,31 @@ export async function resolveStudentProfile(studentId, StudentModel = Student) {
 }
 
 export async function canAccessAcademicStudent(user, student, assignmentModel = MentorAssignment) {
-  if (["Admin", "Principal"].includes(user.role)) return true;
-  if (user.role === "Student") return sameId(user._id, student.user);
-  if (user.role === "HOD") return sameId(user.department, student.department);
-  if (
-    user.role === "Faculty/Mentor" &&
-    sameId(user.department, student.department)
-  ) {
-    return Boolean(
-      await assignmentModel.exists({
-        mentor: user._id,
-        student: student.user,
-        active: true,
-      }),
-    );
-  }
-  return false;
+  return canAccessStudent(user, student, assignmentModel);
 }
 
-export function canEditAcademic(user, student) {
-  return ["Admin", "Principal"].includes(user.role) ||
-    (user.role === "HOD" && sameId(user.department, student.department));
+export async function canEditAcademic(user, student, assignmentModel = MentorAssignment) {
+  const role = normalizeRole(user.role);
+  if (role === "ADMIN") return true;
+  if (role === "HOD") {
+    return hasPermission(user, "academic:department:manage") &&
+      sameId(user.department, student.department);
+  }
+  return role === "MENTOR" &&
+    hasPermission(user, "academic:assigned:manage") &&
+    await canAccessStudent(user, student, assignmentModel);
 }
 
 export async function canRecordAttendance(user, student, assignmentModel = MentorAssignment) {
-  if (canEditAcademic(user, student)) return true;
-  if (
-    user.role !== "Faculty/Mentor" ||
-    !sameId(user.department, student.department)
-  ) return false;
-  return Boolean(
-    await assignmentModel.exists({
-      mentor: user._id,
-      student: student.user,
-      active: true,
-    }),
-  );
+  const role = normalizeRole(user.role);
+  if (role === "ADMIN") return true;
+  if (role === "HOD") {
+    return hasPermission(user, "attendance:department:manage") &&
+      sameId(user.department, student.department);
+  }
+  return role === "MENTOR" &&
+    hasPermission(user, "attendance:assigned:manage") &&
+    await canAccessStudent(user, student, assignmentModel);
 }
 
 async function getAuthorizedStudent(request, response) {
@@ -174,9 +174,15 @@ function safeAcademicRecord(record) {
     semester: record.semester,
     internalMarks: record.internalMarks ?? null,
     maxMarks: record.maxMarks ?? null,
+    assignmentMarks: record.assignmentMarks ?? null,
+    assignmentMaxMarks: record.assignmentMaxMarks ?? null,
     assignmentsCompleted: record.assignmentsCompleted ?? null,
     assignmentsTotal: record.assignmentsTotal ?? null,
+    practicalMarks: record.practicalMarks ?? null,
+    practicalMaxMarks: record.practicalMaxMarks ?? null,
     backlog: record.backlog ?? null,
+    academicRemarks: record.academicRemarks ?? null,
+    improvementRecommendations: record.improvementRecommendations ?? null,
     previousPerformance: record.previousPerformance
       ? Object.fromEntries(
           previousPerformanceFields.map((field) => [
@@ -336,20 +342,32 @@ export function validateAcademicPayload(body) {
       if (record[field] === undefined || record[field] === null) continue;
       const isBoolean = field === "backlog";
       const isInteger = field === "assignmentsCompleted" || field === "assignmentsTotal";
-      if (isBoolean ? typeof record[field] !== "boolean" : !numericValue(record[field], { integer: isInteger })) {
+      const isText = field === "academicRemarks" || field === "improvementRecommendations";
+      if (isText && (typeof record[field] !== "string" || record[field].length > 1000)) {
+        return { error: `records[${index}].${field} must be a string of 1000 characters or fewer or null.` };
+      }
+      if (!isText && (isBoolean
+        ? typeof record[field] !== "boolean"
+        : !numericValue(record[field], { integer: isInteger }))) {
         return {
           error: `records[${index}].${field} must be ${isBoolean ? "a boolean" : isInteger ? "a non-negative integer" : "a non-negative number"} or null.`,
         };
       }
-      if (field === "maxMarks" && record[field] === 0) {
-        return { error: `records[${index}].maxMarks must be greater than zero.` };
+      if (["maxMarks", "assignmentMaxMarks", "practicalMaxMarks"].includes(field) && record[field] === 0) {
+        return { error: `records[${index}].${field} must be greater than zero.` };
       }
     }
-    if (
-      record.internalMarks != null &&
-      record.maxMarks != null &&
-      record.internalMarks > record.maxMarks
-    ) return { error: `records[${index}].internalMarks cannot exceed maxMarks.` };
+    for (const [marksField, maximumField] of [
+      ["internalMarks", "maxMarks"],
+      ["assignmentMarks", "assignmentMaxMarks"],
+      ["practicalMarks", "practicalMaxMarks"],
+    ]) {
+      if (
+        record[marksField] != null &&
+        record[maximumField] != null &&
+        record[marksField] > record[maximumField]
+      ) return { error: `records[${index}].${marksField} cannot exceed ${maximumField}.` };
+    }
     if (
       record.assignmentsCompleted != null &&
       record.assignmentsTotal != null &&
@@ -454,9 +472,15 @@ function academicRecordValues(record) {
     semester: record.semester,
     internalMarks: record.internalMarks ?? null,
     maxMarks: record.maxMarks ?? null,
+    assignmentMarks: record.assignmentMarks ?? null,
+    assignmentMaxMarks: record.assignmentMaxMarks ?? null,
     assignmentsCompleted: record.assignmentsCompleted ?? null,
     assignmentsTotal: record.assignmentsTotal ?? null,
+    practicalMarks: record.practicalMarks ?? null,
+    practicalMaxMarks: record.practicalMaxMarks ?? null,
     backlog: record.backlog ?? null,
+    academicRemarks: record.academicRemarks ?? null,
+    improvementRecommendations: record.improvementRecommendations ?? null,
     previousPerformance: record.previousPerformance
       ? Object.fromEntries(
           previousPerformanceFields.map((field) => [
@@ -511,6 +535,7 @@ export function buildAcademicChangeEvents({
         entityType: "AcademicRecord",
         entityId: idOf(record) ?? `${studentId}:${key}`,
         summary: "Removed a subject academic record.",
+        metadata: { before: academicRecordValues(record), after: null },
       });
     }
   }
@@ -522,6 +547,7 @@ export function buildAcademicChangeEvents({
         entityType: "AcademicRecord",
         entityId: `${studentId}:${key}`,
         summary: "Added a subject academic record.",
+        metadata: { before: null, after: academicRecordValues(record) },
       });
     } else if (!sameJson(academicRecordValues(current), academicRecordValues(record))) {
       events.push({
@@ -529,6 +555,10 @@ export function buildAcademicChangeEvents({
         entityType: "AcademicRecord",
         entityId: idOf(current),
         summary: "Updated a subject academic record.",
+        metadata: {
+          before: academicRecordValues(current),
+          after: academicRecordValues(record),
+        },
       });
     }
   }
@@ -549,6 +579,7 @@ export function buildAcademicChangeEvents({
         entityType: "SemesterResult",
         entityId: idOf(result) ?? `${studentId}:${key}`,
         summary: "Removed a semester result.",
+        metadata: { before: semesterResultValues(result), after: null },
       });
     }
   }
@@ -560,6 +591,7 @@ export function buildAcademicChangeEvents({
         entityType: "SemesterResult",
         entityId: `${studentId}:${key}`,
         summary: "Added a semester result.",
+        metadata: { before: null, after: semesterResultValues(result) },
       });
     } else if (!sameJson(semesterResultValues(current), semesterResultValues(result))) {
       events.push({
@@ -567,6 +599,10 @@ export function buildAcademicChangeEvents({
         entityType: "SemesterResult",
         entityId: idOf(current),
         summary: "Updated a semester result.",
+        metadata: {
+          before: semesterResultValues(current),
+          after: semesterResultValues(result),
+        },
       });
     }
   }
@@ -579,6 +615,10 @@ export function buildAcademicChangeEvents({
       entityType: "StudentAcademicSummary",
       entityId: studentId,
       summary: "Updated the student's backlog count.",
+      metadata: {
+        before: existingBacklogCount ?? null,
+        after: backlogCount ?? null,
+      },
     });
   }
   return events;
@@ -983,7 +1023,7 @@ router.get("/attendance/management", async (request, response) => {
     ["HOD", "Faculty/Mentor"].includes(request.authUser.role) &&
     request.query.departmentId !== undefined &&
     !sameId(request.query.departmentId, request.authUser.department)
-  ) return fail(response, 403, "HODs can only access their own department.");
+  ) return fail(response, 403, "You can only access students in your own department.");
   const department = await Department.findOne({ _id: departmentId, status: "active" }).select("_id");
   if (!department) return fail(response, 400, "Select an existing active department.");
   const studentFilter = { department: departmentId, status: "active" };
@@ -1133,7 +1173,7 @@ router.get("/attendance/management", async (request, response) => {
 });
 
 router.post("/attendance/management", requireCsrf, async (request, response) => {
-  if (!["Admin", "Principal", "HOD", "Faculty/Mentor"].includes(request.authUser.role)) {
+  if (!["Admin", "HOD", "Faculty/Mentor"].includes(request.authUser.role)) {
     return fail(response, 403, "You do not have permission to record group attendance.");
   }
   const body = request.body;
@@ -1263,6 +1303,13 @@ router.get("/students/:studentId/360", async (request, response) => {
     Department.findById(student.department).select("name code").lean(),
     AcademicSettings.findOne().sort({ updatedAt: -1 }).select("minimumAttendancePercentage").lean(),
   ]);
+  const [linkedUser, currentAssignment] = await Promise.all([
+    User.findById(student.user).select("status createdAt").lean(),
+    MentorAssignment.findOne({ student: student.user, active: true, status: "active" })
+      .populate("mentor", "name email role department")
+      .populate("facultyProfile", "facultyId designation department")
+      .lean(),
+  ]);
   const attendanceSummary = calculateAttendanceSummary(
     attendance,
     settings?.minimumAttendancePercentage ?? null,
@@ -1302,13 +1349,30 @@ router.get("/students/:studentId/360", async (request, response) => {
     data: {
       student: {
         ...safeStudent(student),
+        accountStatus: linkedUser?.status ?? student.status,
+        accountCreatedAt: linkedUser?.createdAt ?? null,
+        lastLoginAt: linkedUser?.lastLoginAt ?? null,
+        currentMentor: currentAssignment
+          ? {
+              name: currentAssignment.mentor?.name ?? null,
+              email: currentAssignment.mentor?.email ?? null,
+              facultyId: currentAssignment.facultyProfile?.facultyId ?? null,
+              designation: currentAssignment.facultyProfile?.designation ?? null,
+              department: department
+                ? { id: idOf(department), name: department.name, code: department.code }
+                : null,
+              assignmentDate: currentAssignment.assignmentDate,
+            }
+          : null,
         departmentInfo: department
           ? { id: idOf(department), name: department.name, code: department.code }
           : null,
       },
       permissions: {
-        canEditAcademic: canEditAcademic(request.authUser, student),
+        canEditAcademic: await canEditAcademic(request.authUser, student),
         canRecordAttendance: await canRecordAttendance(request.authUser, student),
+        canEditProfile: ["ADMIN", "HOD", "MENTOR"].includes(normalizeRole(request.authUser.role)) &&
+          await canAccessStudent(request.authUser, student),
       },
       availableTabs,
       attendanceSummary,
@@ -1470,28 +1534,42 @@ router.patch(
     }
     const previous = {
       attended: record.attended,
-      subject: idOf(record.subject),
+      subjectId: idOf(record.subject),
       sessionDate: dateOnly(record.sessionDate),
       sessionCode: record.sessionCode ?? "DEFAULT",
     };
-    if (body.attended !== undefined) record.attended = body.attended;
-    if (subject) record.subject = subject._id;
-    if (sessionDate) record.sessionDate = sessionDate;
-    if (sessionCode) record.sessionCode = sessionCode;
-    record.recorder = request.authUser._id;
+    const session = await mongoose.startSession();
     try {
-      await record.save();
+      await session.withTransaction(async () => {
+        if (body.attended !== undefined) record.attended = body.attended;
+        if (subject) record.subject = subject._id;
+        if (sessionDate) record.sessionDate = sessionDate;
+        if (sessionCode) record.sessionCode = sessionCode;
+        record.recorder = request.authUser._id;
+        await record.save({ session });
+        await AuditLog.create([{
+          actor: request.authUser._id,
+          action: "attendance.record.correct",
+          entityType: "AttendanceRecord",
+          entityId: idOf(record),
+          summary: `Corrected attendance from ${previous.attended ? "present" : "absent"} ${previous.sessionCode} on ${previous.sessionDate} to ${record.attended ? "present" : "absent"} ${record.sessionCode} on ${dateOnly(record.sessionDate)}.`,
+          metadata: {
+            before: previous,
+            after: {
+              attended: record.attended,
+              subjectId: idOf(record.subject),
+              sessionDate: dateOnly(record.sessionDate),
+              sessionCode: record.sessionCode,
+            },
+          },
+        }], { session });
+      });
     } catch (error) {
       if (error.code === 11000) return fail(response, 409, "Attendance already exists for this student, subject, date, and class session.");
       throw error;
+    } finally {
+      await session.endSession();
     }
-    await AuditLog.create({
-      actor: request.authUser._id,
-      action: "attendance.record.correct",
-      entityType: "AttendanceRecord",
-      entityId: idOf(record),
-      summary: `Corrected attendance from ${previous.attended ? "present" : "absent"} ${previous.sessionCode} on ${previous.sessionDate} to ${record.attended ? "present" : "absent"} ${record.sessionCode} on ${dateOnly(record.sessionDate)}.`,
-    });
     await recalculateSupportRiskAssessment(student);
     response.json({
       data: {
@@ -1612,7 +1690,7 @@ router.get("/students/:studentId/academics", async (request, response) => {
 router.put("/students/:studentId/academics", requireCsrf, async (request, response) => {
   const student = await getAuthorizedStudent(request, response);
   if (!student) return;
-  if (!canEditAcademic(request.authUser, student)) {
+  if (!(await canEditAcademic(request.authUser, student))) {
     return fail(response, 403, "You do not have permission to edit this student's academic records.");
   }
   const payload = validateAcademicPayload(request.body);

@@ -9,7 +9,10 @@ import {
   GraduationCap,
   HeartPulse,
   MessageSquareText,
+  Pencil,
+  Save,
   Upload,
+  X,
 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.jsx";
@@ -58,6 +61,18 @@ function subjectNameFor(record) {
   return record.subject?.name ?? record.subjectName ?? record.subject?.code ?? "Subject";
 }
 
+function displayProfileValue(value) {
+  return value == null || String(value).trim() === "" ? "Not provided" : value;
+}
+
+function profileDate(value) {
+  if (!value) return "Not available";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "Not available"
+    : date.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+}
+
 export default function StudentProfilePage({ ownProfile = false, initialTab = "overview" }) {
   const { id: routeId } = useParams();
   const { user } = useAuth();
@@ -89,6 +104,16 @@ export default function StudentProfilePage({ ownProfile = false, initialTab = "o
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [profileEditOpen, setProfileEditOpen] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    fullName: "",
+    phoneNumber: "",
+    personalEmail: "",
+    address: "",
+    academicYear: "",
+    semester: "",
+    section: "",
+  });
   const subjectDepartmentId = profile?.student?.departmentId
     ?? profile?.student?.department?.id
     ?? profile?.student?.department?._id
@@ -177,6 +202,77 @@ export default function StudentProfilePage({ ownProfile = false, initialTab = "o
     }));
   const academicRecords = academics?.records ?? profile?.academicSummary?.records ?? [];
   const semesterResults = academics?.semesterResults ?? profile?.academicSummary?.semesterResults ?? [];
+
+  useEffect(() => {
+    if (!student) return;
+    setProfileForm({
+      fullName: student.fullName ?? "",
+      phoneNumber: student.profileInfo?.phoneNumber ?? student.profileInfo?.phone ?? "",
+      personalEmail: student.profileInfo?.personalEmail ?? "",
+      address: student.profileInfo?.address ?? "",
+      academicYear: String(student.academicYear ?? ""),
+      semester: String(student.semester ?? ""),
+      section: student.section ?? "",
+    });
+  }, [student]);
+
+  function openProfileEdit() {
+    setError("");
+    setMessage("");
+    setProfileEditOpen(true);
+  }
+
+  async function saveProfile(event) {
+    event.preventDefault();
+    const fullName = profileForm.fullName.trim();
+    const personalEmail = profileForm.personalEmail.trim();
+    const phoneNumber = profileForm.phoneNumber.trim();
+    const address = profileForm.address.trim();
+    if (!fullName || fullName.length > 120) {
+      setError("Enter a full name of 1 to 120 characters.");
+      return;
+    }
+    if (personalEmail && (
+      personalEmail.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(personalEmail)
+    )) {
+      setError("Enter a valid personal email address.");
+      return;
+    }
+    if (phoneNumber && (
+      phoneNumber.length > 25 ||
+      !/^\+?[0-9().\s-]+$/.test(phoneNumber) ||
+      phoneNumber.replace(/\D/g, "").length < 7 ||
+      phoneNumber.replace(/\D/g, "").length > 15
+    )) {
+      setError("Enter a valid mobile number containing 7 to 15 digits.");
+      return;
+    }
+    if (address.length > 500) {
+      setError("Address must be 500 characters or fewer.");
+      return;
+    }
+
+    setSaving(true);
+    setError("");
+    setMessage("");
+    try {
+      await managementRequest("patch", `/students/${studentId}`, {
+        fullName,
+        academicYear: Number(profileForm.academicYear),
+        semester: Number(profileForm.semester),
+        section: profileForm.section.trim(),
+        profileInfo: { personalEmail, phoneNumber, address },
+      });
+      setProfileEditOpen(false);
+      await loadProfile();
+      setMessage("Student profile updated. The student portal will display the saved details.");
+    } catch (requestError) {
+      setError(requestError.response?.data?.message ?? "Could not update this student profile.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   function updateAcademicField(event) {
     const { name, value, type, checked } = event.target;
@@ -402,15 +498,108 @@ export default function StudentProfilePage({ ownProfile = false, initialTab = "o
             <div className="data-note">Attendance data is incomplete or has not been entered for all conducted sessions.</div>
           )}
           <section aria-label="Student profile details" className="management-panel profile-panel">
-            <dl className="details-list">
-              <div><dt>Department</dt><dd>{department}</dd></div>
-              <div><dt>Academic year</dt><dd>{student.academicYear ?? "Not provided"}</dd></div>
-              <div><dt>Semester</dt><dd>{student.semester ?? "Not provided"}</dd></div>
-              <div><dt>Section</dt><dd>{student.section ?? "Not provided"}</dd></div>
-              <div><dt>Enrollment status</dt><dd>{student.enrollmentStatus ?? "Not provided"}</dd></div>
-              <div><dt>Account status</dt><dd>{student.status ?? "Not provided"}</dd></div>
-            </dl>
+            <div className="panel-heading student-profile-section-heading">
+              <div><div className="eyebrow eyebrow--muted">PROFILE MANAGEMENT</div><h2>Personal and institutional information</h2></div>
+              {profile.permissions?.canEditProfile && !profileEditOpen && (
+                <button className="button button--secondary" onClick={openProfileEdit} type="button"><Pencil size={14} /> Edit permitted fields</button>
+              )}
+            </div>
+            <div className="student-profile-detail-grid">
+              <section aria-label="Personal information" className="student-profile-detail-section">
+                <h3>Personal information</h3>
+                <dl>
+                  <div><dt>Full name</dt><dd>{displayProfileValue(student.fullName ?? student.name)}</dd></div>
+                  <div><dt>Date of birth</dt><dd>{displayProfileValue(student.profileInfo?.dateOfBirth)}</dd></div>
+                  <div><dt>Gender</dt><dd>{displayProfileValue(student.profileInfo?.gender)}</dd></div>
+                  <div><dt>Personal email</dt><dd>{displayProfileValue(student.profileInfo?.personalEmail)}</dd></div>
+                  <div><dt>Mobile number</dt><dd>{displayProfileValue(student.profileInfo?.phoneNumber ?? student.profileInfo?.phone)}</dd></div>
+                  <div className="student-profile-detail-wide"><dt>Address</dt><dd>{displayProfileValue(student.profileInfo?.address)}</dd></div>
+                </dl>
+              </section>
+              <section aria-label="Institutional information" className="student-profile-detail-section">
+                <h3>Institutional information <span>Institution-controlled</span></h3>
+                <dl>
+                  <div><dt>Registration number</dt><dd>{displayProfileValue(student.studentId)}</dd></div>
+                  <div><dt>Institutional email</dt><dd>{displayProfileValue(student.institutionalEmail)}</dd></div>
+                  <div><dt>Department</dt><dd>{department}</dd></div>
+                  <div><dt>Course / degree</dt><dd>{displayProfileValue(student.profileInfo?.course ?? student.profileInfo?.program)}</dd></div>
+                  <div><dt>Admission year</dt><dd>{displayProfileValue(student.profileInfo?.admissionYear)}</dd></div>
+                  <div><dt>Academic batch</dt><dd>{displayProfileValue(student.profileInfo?.academicBatch)}</dd></div>
+                  <div><dt>Year of study</dt><dd>{displayProfileValue(student.academicYear)}</dd></div>
+                  <div><dt>Current semester</dt><dd>{displayProfileValue(student.semester)}</dd></div>
+                  <div><dt>Section</dt><dd>{displayProfileValue(student.section)}</dd></div>
+                  <div><dt>Enrollment status</dt><dd>{displayProfileValue(student.enrollmentStatus)}</dd></div>
+                </dl>
+              </section>
+              <section aria-label="Mentor information" className="student-profile-detail-section">
+                <h3>Mentor information <span>Current assignment</span></h3>
+                {student.currentMentor ? (
+                  <dl>
+                    <div><dt>Assigned mentor</dt><dd>{displayProfileValue(student.currentMentor.name)}</dd></div>
+                    <div><dt>Faculty ID</dt><dd>{displayProfileValue(student.currentMentor.facultyId)}</dd></div>
+                    <div><dt>Designation</dt><dd>{displayProfileValue(student.currentMentor.designation)}</dd></div>
+                    <div><dt>Department</dt><dd>{displayProfileValue(student.currentMentor.department?.name)}</dd></div>
+                    <div><dt>Institutional email</dt><dd>{displayProfileValue(student.currentMentor.email)}</dd></div>
+                    <div><dt>Assignment date</dt><dd>{profileDate(student.currentMentor.assignmentDate)}</dd></div>
+                  </dl>
+                ) : <div className="empty-state student-profile-inline-empty"><GraduationCap size={19} /><strong>No active mentor assignment</strong><span>Contact the department to confirm the assigned mentor.</span></div>}
+              </section>
+              <section aria-label="Account information" className="student-profile-detail-section">
+                <h3>Account information <span>Credentials are not shown</span></h3>
+                <dl>
+                  <div><dt>Student account status</dt><dd>{displayProfileValue(student.accountStatus ?? student.status)}</dd></div>
+                  <div><dt>Account created</dt><dd>{profileDate(student.accountCreatedAt)}</dd></div>
+                  <div><dt>Last login</dt><dd>{student.lastLoginAt ? profileDate(student.lastLoginAt) : "Not available"}</dd></div>
+                </dl>
+              </section>
+            </div>
           </section>
+          <section aria-label="Academic information summary" className="management-panel student-profile-academic-panel">
+            <div className="panel-heading student-profile-section-heading">
+              <div><div className="eyebrow eyebrow--muted">ACADEMIC INFORMATION</div><h2>Recorded subject and semester results</h2></div>
+              <button className="button button--secondary" onClick={() => setActiveTab("academics")} type="button"><BookOpenCheck size={14} /> Open academic module</button>
+            </div>
+            {academicRecords.length === 0 && semesterResults.length === 0 ? (
+              <div className="empty-state"><BookOpenCheck size={20} /><strong>No academic records available</strong><span>Academic records will appear after they are entered through the academic management module.</span></div>
+            ) : (
+              <div className="student-profile-academic-summary">
+                {academicRecords.length > 0 && <div className="table-scroll"><table className="management-table"><thead><tr><th>Subject</th><th>Semester</th><th>Internal marks</th><th>Assignments</th><th>Backlog</th></tr></thead><tbody>{academicRecords.map((record) => <tr key={record.id ?? `${subjectIdFor(record)}-${record.semester}`}><td>{subjectNameFor(record)}</td><td>{record.semester}</td><td>{record.internalMarks == null || record.maxMarks == null ? "Incomplete" : `${record.internalMarks} / ${record.maxMarks}`}</td><td>{record.assignmentsCompleted == null || record.assignmentsTotal == null ? "Not recorded" : `${record.assignmentsCompleted} / ${record.assignmentsTotal}`}</td><td>{record.backlog == null ? "Not recorded" : record.backlog ? "Yes" : "No"}</td></tr>)}</tbody></table></div>}
+                {semesterResults.length > 0 && <div className="table-scroll"><table className="management-table"><thead><tr><th>Academic year</th><th>Semester</th><th>Result</th><th>Percentage</th><th>SGPA</th><th>CGPA</th></tr></thead><tbody>{semesterResults.map((result) => <tr key={`${result.academicYear}-${result.semester}`}><td>{result.academicYear}</td><td>{result.semester}</td><td>{displayProfileValue(result.result)}</td><td>{result.percentage == null ? "—" : `${result.percentage}%`}</td><td>{result.sgpa ?? "—"}</td><td>{result.cgpa ?? "—"}</td></tr>)}</tbody></table></div>}
+                <div className="student-profile-backlog">Backlog count: <strong>{profile.academicSummary?.backlogCount == null ? "Not recorded" : profile.academicSummary.backlogCount}</strong></div>
+              </div>
+            )}
+          </section>
+          {profileEditOpen && (
+            <div className="form-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setProfileEditOpen(false); }} role="presentation">
+              <section aria-labelledby="student-profile-edit-title" aria-modal="true" className="management-form-card student-profile-edit-dialog" role="dialog">
+                <div className="form-card-heading"><div><div className="eyebrow eyebrow--muted">AUTHORIZED PROFILE UPDATE</div><h2 id="student-profile-edit-title">Edit student profile</h2></div><button aria-label="Close profile editor" className="icon-button" disabled={saving} onClick={() => setProfileEditOpen(false)} type="button"><X size={18} /></button></div>
+                <p className="form-help">Changes are saved to the shared student record. Institutional identifiers, mentor assignments, attendance, marks, and account credentials are managed only through their authorized workflows.</p>
+                {error && <div className="form-message form-message--error" role="alert">{error}</div>}
+                <form className="management-form" onSubmit={saveProfile}>
+                  <fieldset className="student-form-section"><legend>Personal information</legend><div className="student-form-grid">
+                    <label className="student-form-span-two">Full name<input autoComplete="name" maxLength={120} onChange={(event) => setProfileForm((current) => ({ ...current, fullName: event.target.value }))} required value={profileForm.fullName} /></label>
+                    <label>Personal email<input autoComplete="email" maxLength={254} onChange={(event) => setProfileForm((current) => ({ ...current, personalEmail: event.target.value }))} type="email" value={profileForm.personalEmail} /></label>
+                    <label>Mobile number<input autoComplete="tel" maxLength={25} onChange={(event) => setProfileForm((current) => ({ ...current, phoneNumber: event.target.value }))} pattern="\\+?[0-9().\\s-]{7,25}" type="tel" value={profileForm.phoneNumber} /></label>
+                    <label className="student-form-span-two">Address<textarea autoComplete="street-address" maxLength={500} onChange={(event) => setProfileForm((current) => ({ ...current, address: event.target.value }))} rows={2} value={profileForm.address} /></label>
+                    <label>Date of birth<input readOnly value={student.profileInfo?.dateOfBirth ?? "Not provided"} /></label>
+                    <label>Gender<input readOnly value={student.profileInfo?.gender ?? "Not provided"} /></label>
+                  </div></fieldset>
+                  <fieldset className="student-form-section"><legend>Institutional information</legend><div className="student-form-grid">
+                    <label>Registration number<input readOnly value={student.studentId ?? ""} /></label>
+                    <label>Institutional email<input readOnly value={student.institutionalEmail ?? ""} /></label>
+                    <label>Department<input readOnly value={department} /></label>
+                    <label>Course / degree<input readOnly value={student.profileInfo?.course ?? student.profileInfo?.program ?? "Not provided"} /></label>
+                    <label>Admission year<input readOnly value={student.profileInfo?.admissionYear ?? "Not provided"} /></label>
+                    <label>Academic batch<input readOnly value={student.profileInfo?.academicBatch ?? "Not provided"} /></label>
+                    <label>Year of study<input max="10" min="1" onChange={(event) => setProfileForm((current) => ({ ...current, academicYear: event.target.value }))} required type="number" value={profileForm.academicYear} /></label>
+                    <label>Current semester<input max="20" min="1" onChange={(event) => setProfileForm((current) => ({ ...current, semester: event.target.value }))} required type="number" value={profileForm.semester} /></label>
+                    <label>Section<input maxLength={40} onChange={(event) => setProfileForm((current) => ({ ...current, section: event.target.value }))} required value={profileForm.section} /></label>
+                  </div></fieldset>
+                  <div className="form-actions"><button className="button button--secondary" disabled={saving} onClick={() => setProfileEditOpen(false)} type="button">Cancel</button><button className="primary-button" disabled={saving} type="submit"><Save size={14} />{saving ? "Saving…" : "Save profile"}</button></div>
+                </form>
+              </section>
+            </div>
+          )}
           {profile.riskAssessment && (
             <section aria-label="Support-risk summary" className="student-support-risk-summary management-panel">
               <div>

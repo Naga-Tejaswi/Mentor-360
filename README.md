@@ -52,6 +52,20 @@ student requests; feedback and controlled serious-concern review; rule-based
 support-risk assessments; HOD and Principal dashboards; notifications;
 role-scoped reports/CSV exports; and Admin audit-log viewing.
 
+### Attendance and academic record management
+
+The Attendance & academic records workspace lets mentors record and correct
+attendance and maintain subject records only for students with an active
+mentor assignment. HOD actions are restricted to their department; Principals
+can review institutional records without editing them. Attendance is unique
+per student, subject, date, and class session and is evaluated against the
+configured minimum attendance threshold. Subject records support internal,
+assignment, and practical/lab marks with maximum-mark validation, assignment
+completion, semester results, SGPA/CGPA, backlog data, academic remarks, and
+improvement recommendations. Writes use the shared student records and are
+audited; student dashboard, attendance, academic, and risk views read those
+same records.
+
 Known limitations:
 
 - There is no email/SMS delivery integration for one-time password setup
@@ -141,7 +155,7 @@ database connectivity in its response.
 | **Admin** | Institution-wide administration, department and account management, reports, audit logs, academic settings, and authorized records. |
 | **Principal** | Read-only college and department aggregates, eligible reports, and thresholded feedback analytics. No private mentoring notes or confidential feedback comments. |
 | **HOD** | Department-scoped student/faculty/assignment management, monitoring, mentoring/request workflows, feedback review within the department, and department reporting. |
-| **Faculty/Mentor** | Assigned students in the mentor's department, permitted student records, sessions/follow-ups, requests, risk indicators, notifications, and allowed reports/feedback analytics. |
+| **Faculty/Mentor** | Assigned students in the mentor's department, limited personal and cohort updates, authorized student provisioning, attendance/academic management for current assignees, sessions/follow-ups, requests, risk indicators, notifications, and allowed reports/feedback analytics. |
 | **Student** | Own profile and permitted attendance/academic/mentoring information; create and view own requests and submit feedback. |
 
 The API reloads the account for authenticated requests. It does not trust
@@ -149,6 +163,44 @@ client-supplied role, student, mentor, or department identity for authorization.
 Frontend route guards improve navigation but are not the security boundary.
 Some read access, such as a Student 360 tab, is decided per field by the API;
 the endpoint checks access independently.
+
+### RBAC and record relationships
+
+Persisted role labels remain compatible with existing accounts (`Student`,
+`Faculty/Mentor`, `HOD`, `Principal`, and the separately provisioned `Admin`).
+The shared RBAC policy maps these stored labels to canonical `STUDENT`,
+`MENTOR`, `HOD`, `PRINCIPAL`, and `ADMIN` roles. Role checks and permissions run
+on the server; query scopes are derived from the authenticated account:
+
+- Students are scoped to their linked Student profile and their own user ID.
+- Mentors are scoped to their department and current active
+  `MentorAssignment` records. Profile edits are limited to name, contact
+  information, year, semester, and section. Mentors can provision new students
+  only in their own department; the server links the account and profile,
+  assigns the authenticated mentor, and checks faculty availability and
+  capacity. Attendance and academic writes require a current assignment.
+- HODs are scoped to the department on their account. Department-scoped
+  endpoints reject caller-supplied department IDs outside that scope.
+- Principals have institution-wide read access to permitted reports, student
+  and faculty records, and audit history. Academic mutations remain unavailable
+  to Principal accounts.
+- Admin is retained as a separate institution-management role for compatibility
+  with existing administrative workflows.
+
+No duplicate HOD-assignment model is introduced: the HOD account's required
+`User.department` and the existing `Department.hod` reference represent that
+relationship. Student and faculty profiles remain uniquely linked to their
+existing User account. Current mentor assignments remain unique per student;
+reassignment history stays in the existing `MentorAssignment` record. Existing
+attendance, academic, session, request, notification, and audit models remain
+the system of record.
+
+The shared authorization helpers are in
+[`server/src/middleware/rbac.js`](./server/src/middleware/rbac.js). They
+normalize persisted roles, expose reusable permission middleware, and enforce
+student and department scopes. Query-oriented compound indexes support the
+common role/department/status, enrollment/roster, and active mentor-assignment
+lookups.
 
 ## 9. Database schema and relationships
 
@@ -201,16 +253,16 @@ the route implementation when changing permissions.
 | Area | Methods and paths | Purpose / access |
 |---|---|---|
 | Health | `GET /health` | API and MongoDB status; `503` if DB is disconnected. |
-| Authentication | `GET /auth/csrf`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`, `POST /auth/password-reset`, `POST /auth/demo-accounts` | CSRF token, session lifecycle, password setup; demo provisioning is development-only and gated. Login is rate limited. |
+| Authentication | `GET /auth/csrf`, `POST /auth/login`, `POST /auth/institution-login`, `POST /auth/student-login`, `POST /auth/admin-login`, `GET /auth/me`, `POST /auth/logout`, `POST /auth/password-reset`, `POST /auth/demo-accounts` | CSRF token and session lifecycle; institutional login accepts only Mentor, HOD, or Principal and verifies the selected role against the account. Student and administrator login use separate flows. Password setup and demo provisioning are gated; login is rate limited. |
 | Administration | `GET /dashboard`; `GET,POST /departments`; `GET,PATCH /departments/:id`; `POST /departments/:id/deactivate`; `GET,POST /users`; `PATCH /users/:id`; `POST /users/:id/deactivate`; `POST /users/:id/password-reset`; `GET,PUT /academic-settings` | Admin-scoped dashboard and management; Principal can read the department list for academic oversight. Admin manages department/account records and optional minimum attendance configuration (1–100%). Student accounts are provisioned and maintained only through the linked student-profile routes. |
-| Students / faculty | `GET,POST /students`; `GET,PATCH,DELETE /students/:studentId`; `POST /students/import`; `GET,POST /faculty`; `GET,PATCH,DELETE /faculty/:facultyId`; `GET /faculty/:facultyId/workload` | Student Add Student provisions a linked `Student` profile and `User` login account, validates unique registration/email, stores supported personal and cohort details on the existing profile, and can create an authorized mentor assignment, semester result, and backlog summary. Passwords are never returned; a random credential is hashed and the one-time setup token is returned to the authorized administrator. Inactive accounts remain unable to sign in until activated. Student portal, attendance, academics, and mentor assignments use that same profile/account pair. Admin institution-wide; HOD within department. |
+| Students / faculty | `GET,POST /students`; `GET,PATCH,DELETE /students/:studentId`; `POST /students/import`; `GET,POST /faculty`; `GET,PATCH,DELETE /faculty/:facultyId`; `GET /faculty/:facultyId/workload` | Student Add Student provisions a linked `Student` profile and `User` login account, validates unique registration/email, stores supported personal and cohort details on the existing profile, and can create an authorized mentor assignment, semester result, and backlog summary. Passwords are never returned; the one-time setup token is returned only to an authorized account-creation workflow. Mentors can provision active, available, capacity-checked students only for their own department and are assigned automatically; they cannot attach an existing user or select another mentor. Student portal, attendance, academics, and mentor assignments use that same profile/account pair. Admin institution-wide; HOD within department. |
 | Student self-service | `GET,PATCH /student/profile`; `POST /student/change-password`; `GET /student/dashboard`; `GET /student/mentor`; `GET /student/academic-records`; `GET /student/attendance`; `GET /student/mentoring-history`; `POST /student/mentoring-sessions/:sessionId/feedback`; `GET /student/risk-explanation` | Uses the authenticated student's linked profile only. Mentor data is limited to the active assignment. Session history supports validated date, status, type, upcoming, and pagination filters and returns student-visible notes only. Session feedback is one-time per completed session and saved to that session record. Academic records expose recorded internal marks, semester percentages/results, optional institution-entered SGPA/CGPA/remarks, and backlog count; the application does not calculate official results. Attendance accepts subject, date-range, status, and pagination filters and returns database-derived subject totals, trend, calendar, and records. Eligibility is evaluated only when Admin configures an institution minimum attendance percentage. Self-edit permits full name, phone, personal email, and address; institution-controlled academic fields and identity are read-only. Password changes verify the current password and keep the active session while revoking older tokens. |
 | Mentor assignments | `GET /students` (assignment filters and student/mentor details); `GET /faculty`; `GET /assignments`, `GET /assignments/unassigned`; `POST /assignments`, `POST /assignments/bulk`; `POST /assignments/:assignmentId/reassign`; `PATCH /assignments/:assignmentId`; `GET /assignments/:assignmentId/history`; `POST /mentor-assignments` | Admin and HOD assignment management uses the shared student records with pagination, search, department/year/section/mentor/status filters and sorting. Create/reassign dates are validated; current mentor identity includes faculty ID, designation, and institutional email. Capacity and department checks, explicit reassignment confirmation, audit records, student/mentor notifications, and populated assignment history are enforced. Reassignment retains the prior mentor episode; mentoring sessions remain linked to their original student and mentor. The student mentor page reloads the active assignment when opened or when the browser window regains focus. |
-| Student 360 / academics | `GET /students/:studentId/360`; `GET,POST /students/:studentId/attendance`; `PATCH /students/:studentId/attendance/:recordId`; `POST /students/:studentId/attendance/import`; `GET,PUT /students/:studentId/academics`; `GET,POST /subjects`; `GET /attendance/management/students`; `GET,POST /attendance/management` | Per-record authorization for attendance and academics. Admin, Principal, and HOD manage departmental attendance; assigned Faculty/Mentor can manage attendance only for assigned students. Group entry is transactional, duplicate attendance is rejected, corrections and academic changes are audited, and risk assessments recalculate after data changes. `GET /attendance/management/students` returns a scoped, paginated active-enrollment roster. Academic management updates subject marks, assignment completion, semester results, SGPA/CGPA, remarks, and backlog summaries on the same records displayed in the student portal. |
+| Student 360 / academics | `GET /students/:studentId/360`; `GET,POST /students/:studentId/attendance`; `PATCH /students/:studentId/attendance/:recordId`; `POST /students/:studentId/attendance/import`; `GET,PUT /students/:studentId/academics`; `GET,POST /subjects`; `GET /attendance/management/students`; `GET,POST /attendance/management` | Per-record authorization for profiles, attendance, and academics. Student 360 returns personal and institutional profile fields, current mentor assignment, safe account status/creation details, subject marks, assignment progress, semester results, and backlogs from linked records; last-login time is marked unavailable unless supported by the account system. Admin and HOD can manage permitted institutional profile fields; an assigned mentor can update only permitted contact and cohort fields. Institutional identifiers, mentor assignment, attendance, academic marks, and credentials remain in their respective authorized workflows. Admin, Principal, and HOD manage departmental attendance; assigned Faculty/Mentor can manage attendance only for assigned students. Group entry is transactional, duplicate attendance is rejected, corrections and academic changes are audited, and risk assessments recalculate after data changes. `GET /attendance/management/students` returns a scoped, paginated active-enrollment roster. Academic management updates subject marks, assignment completion, semester results, SGPA/CGPA, remarks, and backlog summaries on the same records displayed in the student portal. |
 | Support risk | `GET /students/:studentId/risk`; `GET /support/risk-assessments` | Authorized assessment and scoped assessment list. |
-| Sessions / requests | `GET,POST /mentoring-sessions`; `GET /mentoring-sessions/students`; `PATCH /mentoring-sessions/:id`; `GET,POST /student-requests`; `GET,PATCH /student-requests/:id`; `POST /student-requests/:id/replies`; `POST /student-requests/:id/cancel`; `GET /support/dashboard` | Student request lists support `search`, `category`, `priority`, `status`, `sort` (`newest`, `oldest`, `updated`), `page`, and `pageSize` filters and are scoped to the authenticated student. Students can reply to their own open, in-progress, or awaiting-response requests; assigned mentors manage request responses and status transitions, including `Awaiting Student Response`. Students submit Mentor Appointment preferences with optional session type, time, and mode; a preference is not a confirmed appointment. Students may cancel their own Open request. |
+| Sessions / requests | `GET,POST /mentoring-sessions`; `GET /mentoring-sessions/students`; `PATCH /mentoring-sessions/:id`; `GET,POST /student-requests`; `GET,PATCH /student-requests/:id`; `POST /student-requests/:id/replies`; `POST /student-requests/:id/cancel`; `GET /support/dashboard`; `GET /mentor/dashboard` | The mentor dashboard returns assignment-scoped counts for total and active students, stored support-risk assessments, attendance below the configured institutional threshold, pending requests, upcoming sessions, and completed sessions. An unset attendance threshold is reported as unconfigured rather than treated as zero. Student request lists support `search`, `category`, `priority`, `status`, `sort` (`newest`, `oldest`, `updated`), `page`, and `pageSize` filters and are scoped to the authenticated student. Students can reply to their own open, in-progress, or awaiting-response requests; assigned mentors manage request responses and status transitions, including `Awaiting Student Response`. Students submit Mentor Appointment preferences with optional session type, time, and mode; a preference is not a confirmed appointment. Students may cancel their own Open request. |
 | Feedback | `GET /feedback/policy`; `POST /feedback`; `GET /feedback/analytics`; `GET /feedback/manage`; `GET /feedback/reviews`; `PATCH /feedback/:id/review` | Student submission, thresholded aggregates, restricted individual/review flows. |
-| Leadership | `GET /dashboard/hod`; `GET /dashboard/hod/report`; `GET /dashboard/principal` | HOD department dashboard/report; Principal aggregates. Supports validated date filters. |
+| Leadership | `GET /dashboard/hod`; `GET /dashboard/hod/monitoring`; `GET /dashboard/hod/report`; `GET /dashboard/principal` | HOD endpoints derive the department from the authenticated account and reject cross-department requests. Monitoring returns database-derived department metrics, mentor workload, paginated/searchable students, and attendance, academic, backlog, and support reports. Filters include date range, year, section, mentor, support status, sort, and pagination. Report exports are audited. Principal dashboard contains institution-wide aggregates only. |
 | Notifications | `GET /notifications`; `PATCH /notifications/read-all`; `PATCH /notifications/:id/read` | List and mark only the authenticated user's notifications. |
 | Reports / audit | `GET /reports/types`; `GET /reports/:type`; `GET /reports/:type?format=csv`; `GET /admin/audit-logs` | Role-scoped reports and formula-safe CSV; audit log listing is Admin-only. |
 
@@ -357,9 +409,12 @@ $demoAccounts.accounts | Format-Table role, email, passwordSetupToken
 
 Treat each returned setup token as a one-time credential. Open
 `http://localhost:5173/set-password#token=<token>`, set a unique password, and
-sign in at `/login`. Demo accounts have fictional names and `@demo.local`
-addresses. Disable `ENABLE_DEMO_ACCOUNTS` after use and never enable it in
-production. Do not copy demo setup tokens/passwords into project documents.
+sign in through `/student-login`, `/admin-login` (Mentor, HOD, or Principal),
+or `/administrator-login`, as appropriate. Successful institutional sign-ins
+go to `/mentor/dashboard`, `/hod/dashboard`, or `/principal/dashboard`.
+Demo accounts have fictional names and `@demo.local` addresses. Disable
+`ENABLE_DEMO_ACCOUNTS` after use and never enable it in production. Do not copy
+demo setup tokens/passwords into project documents.
 
 ### Run on Windows
 

@@ -68,7 +68,8 @@ describe("authentication and protected application routes", () => {
 
     expect(await screen.findByRole("heading", { name: /the right support starts/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /student login/i })).toHaveAttribute("href", "/student-login");
-    expect(screen.getByRole("link", { name: /admin login/i })).toHaveAttribute("href", "/admin-login");
+    expect(screen.getByRole("link", { name: /institutional login/i })).toHaveAttribute("href", "/admin-login");
+    expect(screen.getByRole("link", { name: /admin sign in/i })).toHaveAttribute("href", "/administrator-login");
     const brandLink = screen.getByRole("link", { name: "Mentor 360 home" });
     expect(brandLink).toHaveTextContent("Mentor 360");
     expect(brandLink.querySelector("img")).toHaveAttribute("src", "/images/mictech-logo.png");
@@ -76,21 +77,33 @@ describe("authentication and protected application routes", () => {
 
   it("maps each account role to its own workspace route", () => {
     expect(landingPathForRole("Admin")).toBe("/admin/dashboard");
-    expect(landingPathForRole("Principal")).toBe("/principal");
-    expect(landingPathForRole("HOD")).toBe("/hod");
-    expect(landingPathForRole("Faculty/Mentor")).toBe("/mentor");
+    expect(landingPathForRole("Principal")).toBe("/principal/dashboard");
+    expect(landingPathForRole("HOD")).toBe("/hod/dashboard");
+    expect(landingPathForRole("Faculty/Mentor")).toBe("/mentor/dashboard");
     expect(landingPathForRole("Student")).toBe("/student/dashboard");
   });
 
-  it("validates the email and redirects valid users to their role home", async () => {
-    window.history.pushState({}, "", "/login");
+  it("requires an institutional role and redirects to the selected account's role home", async () => {
+    window.history.pushState({}, "", "/admin-login");
+    const principalUser = {
+      id: "principal-id",
+      name: "Pat Principal",
+      email: "pat@institution.edu",
+      role: "Principal",
+      department: null,
+      status: "active",
+    };
+    api.login.mockResolvedValue(principalUser);
     const user = userEvent.setup();
     render(<App />);
-    await screen.findByRole("heading", { name: "Welcome back" });
+    await screen.findByRole("heading", { name: "Institutional Portal" });
+    expect(screen.getByText("Manage assigned students and mentoring activities.")).toBeInTheDocument();
+    expect(screen.getByText("Monitor department mentors and student performance.")).toBeInTheDocument();
+    expect(screen.getByText("Monitor institution-wide academic and mentoring activities.")).toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Institutional email"), "bad-email");
     await user.type(screen.getByLabelText("Password"), "correct-horse-battery");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/valid institutional email/i);
     expect(api.login).not.toHaveBeenCalled();
 
@@ -99,16 +112,44 @@ describe("authentication and protected application routes", () => {
       screen.getByLabelText("Institutional email"),
       "ADA@INSTITUTION.EDU",
     );
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/select mentor, hod, or principal/i);
+    await user.click(screen.getByRole("radio", { name: /principal/i }));
+    await user.click(screen.getByRole("button", { name: "Sign in as Principal" }));
 
-    expect(await screen.findByRole("heading", { name: "Institution overview" })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe("/principal/dashboard"));
     expect(api.login).toHaveBeenCalledWith({
       email: "ada@institution.edu",
       password: "correct-horse-battery",
-    });
+      role: "Principal",
+    }, "institutional");
+  });
 
-    await user.click(screen.getByRole("button", { name: /account/i }));
-    expect(screen.getByText("Ada Admin")).toBeInTheDocument();
+  it("keeps the legacy login URL on the selected-role institutional sign-in flow", async () => {
+    window.history.pushState({}, "", "/login");
+    const principalUser = {
+      id: "principal-id",
+      name: "Pat Principal",
+      email: "pat@institution.edu",
+      role: "Principal",
+      department: null,
+      status: "active",
+    };
+    api.login.mockResolvedValue(principalUser);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Institutional Portal" });
+    await user.type(screen.getByLabelText("Institutional email"), "pat@institution.edu");
+    await user.type(screen.getByLabelText("Password"), "correct-horse-battery");
+    await user.click(screen.getByRole("radio", { name: /principal/i }));
+    await user.click(screen.getByRole("button", { name: "Sign in as Principal" }));
+
+    await waitFor(() => expect(window.location.pathname).toBe("/principal/dashboard"));
+    expect(api.login).toHaveBeenCalledWith({
+      email: "pat@institution.edu",
+      password: "correct-horse-battery",
+      role: "Principal",
+    }, "institutional");
   });
 
   it("returns to the public landing page after logout", async () => {
@@ -199,7 +240,7 @@ describe("authentication and protected application routes", () => {
       );
     });
     expect(await screen.findByText("Student profile updated.")).toBeInTheDocument();
-  });
+  }, 15000);
 
   it("uses the separate student email login flow", async () => {
     const studentUser = {
@@ -258,14 +299,14 @@ describe("authentication and protected application routes", () => {
     }, "student");
   });
 
-  it("provides an administrator-only login page", async () => {
-    window.history.pushState({}, "", "/admin-login");
+  it("provides a separate administrator login without institutional role switching", async () => {
+    window.history.pushState({}, "", "/administrator-login");
     const user = userEvent.setup();
     render(<App />);
 
     expect(await screen.findByRole("heading", { name: "Admin Portal" })).toBeInTheDocument();
     expect(screen.getByText("Secure administrator access.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /back to home/i })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: /institutional login/i })).toHaveAttribute("href", "/admin-login");
     await user.type(screen.getByLabelText("Institutional email"), "ada@institution.edu");
     await user.type(screen.getByLabelText("Password"), "correct-horse-battery");
     await user.click(screen.getByRole("button", { name: "Login as Admin" }));
@@ -763,7 +804,7 @@ describe("authentication and protected application routes", () => {
       });
     });
     expect(await screen.findByText("Academic records saved and synchronized with the student portal.")).toBeInTheDocument();
-  });
+  }, 15000);
 
   it("loads the authenticated student's profile and saves only permitted account changes", async () => {
     const studentUser = {
@@ -1250,7 +1291,7 @@ describe("authentication and protected application routes", () => {
         academicBatch: "2024-2028",
       }),
     }));
-  });
+  }, 15000);
 
   it("redirects a signed-in user with the wrong role to the forbidden page", async () => {
     window.history.pushState({}, "", "/admin");

@@ -42,5 +42,6 @@ const studentSchema = new mongoose.Schema(
 
 studentSchema.index({ studentId: 1 }, { unique: true });
 studentSchema.index({ institutionalEmail: 1 }, { unique: true });
+studentSchema.index({ department: 1, enrollmentStatus: 1, academicYear: 1, section: 1 });
 
 export default mongoose.model("Student", studentSchema);

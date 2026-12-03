@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import request from "supertest";
 import app from "./app.js";
+import AcademicSettings from "./models/AcademicSettings.js";
+import AttendanceRecord from "./models/AttendanceRecord.js";
 import AuditLog from "./models/AuditLog.js";
 import Department from "./models/Department.js";
 import { signAccessToken } from "./middleware/auth.js";
@@ -9,6 +11,8 @@ import MentorAssignment from "./models/MentorAssignment.js";
 import MentoringSession from "./models/MentoringSession.js";
 import Notification from "./models/Notification.js";
 import StudentRequest from "./models/StudentRequest.js";
+import Student from "./models/Student.js";
+import SupportRiskAssessment from "./models/SupportRiskAssessment.js";
 import User from "./models/User.js";
 import {
   REQUEST_CATEGORIES,
@@ -255,10 +259,103 @@ describe("Phase 6 mentoring support backend", () => {
       request(app).get(`/api/student-requests/${userId}`),
       request(app).patch(`/api/student-requests/${userId}`).send({}),
       request(app).get("/api/support/dashboard"),
+      request(app).get("/api/mentor/dashboard"),
       request(app).get("/api/notifications"),
       request(app).patch(`/api/notifications/${userId}/read`).send({}),
     ]);
     assert.ok(responses.every((response) => response.status === 401));
+  });
+
+  it("returns mentor dashboard counts from current assigned database records", async () => {
+    const originals = {
+      userFindById: User.findById,
+      assignmentFind: MentorAssignment.find,
+      studentFind: Student.find,
+      attendanceAggregate: AttendanceRecord.aggregate,
+      riskCount: SupportRiskAssessment.countDocuments,
+      settingsFindOne: AcademicSettings.findOne,
+      requestCount: StudentRequest.countDocuments,
+      sessionCount: MentoringSession.countDocuments,
+    };
+    const profileId = "64b000000000000000000040";
+    const secondProfileId = "64b000000000000000000041";
+    const secondUserId = "64b000000000000000000042";
+    const mentor = {
+      _id: mentorId,
+      role: "Faculty/Mentor",
+      department: departmentId,
+      status: "active",
+      tokenVersion: 0,
+    };
+    const studentProfiles = [
+      { _id: profileId, user: { _id: userId, status: "active" }, status: "active" },
+      { _id: secondProfileId, user: { _id: secondUserId, status: "inactive" }, status: "inactive" },
+    ];
+    try {
+      User.findById = (id) => mockQuery(id === mentorId ? mentor : null);
+      MentorAssignment.find = (filter) => {
+        assert.deepEqual(filter, { mentor: mentorId, department: departmentId, active: true });
+        return mockQuery([
+          { student: userId, studentProfile: profileId },
+          { student: secondUserId, studentProfile: secondProfileId },
+        ]);
+      };
+      Student.find = (filter) => {
+        assert.equal(filter.department, departmentId);
+        assert.deepEqual(filter.$or, [
+          { _id: { $in: [profileId, secondProfileId] } },
+          { user: { $in: [userId, secondUserId] } },
+        ]);
+        return mockQuery(studentProfiles);
+      };
+      AttendanceRecord.aggregate = async () => [
+        { _id: profileId, totalClasses: 10, attendedClasses: 7 },
+      ];
+      SupportRiskAssessment.countDocuments = async (filter) => {
+        assert.deepEqual(filter.student.$in, [profileId, secondProfileId]);
+        assert.deepEqual(filter.category.$in, ["High Support Need", "Very High Support Need"]);
+        return 1;
+      };
+      AcademicSettings.findOne = () => ({
+        sort: () => ({
+          select: () => ({
+            lean: async () => ({ minimumAttendancePercentage: 75 }),
+          }),
+        }),
+      });
+      StudentRequest.countDocuments = async (filter) => {
+        assert.deepEqual(filter.student.$in, [userId, secondUserId]);
+        return 3;
+      };
+      MentoringSession.countDocuments = async (filter) => {
+        assert.deepEqual(filter.student.$in, [userId, secondUserId]);
+        return filter.status === "Scheduled" ? 2 : 4;
+      };
+      const csrf = await csrfFor(mentor);
+      const response = await request(app)
+        .get("/api/mentor/dashboard")
+        .set("Cookie", csrf.cookie);
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.body.counts, {
+        totalAssignedStudents: 2,
+        activeStudents: 1,
+        supportNeedStudents: 1,
+        lowAttendanceStudents: 1,
+        minimumAttendancePercentage: 75,
+        pendingSupportRequests: 3,
+        upcomingSessions: 2,
+        completedSessions: 4,
+      });
+    } finally {
+      User.findById = originals.userFindById;
+      MentorAssignment.find = originals.assignmentFind;
+      Student.find = originals.studentFind;
+      AttendanceRecord.aggregate = originals.attendanceAggregate;
+      SupportRiskAssessment.countDocuments = originals.riskCount;
+      AcademicSettings.findOne = originals.settingsFindOne;
+      StudentRequest.countDocuments = originals.requestCount;
+      MentoringSession.countDocuments = originals.sessionCount;
+    }
   });
 
   it("returns only safe choices for a mentor's current assigned students", async () => {

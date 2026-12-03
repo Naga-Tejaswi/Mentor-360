@@ -45,7 +45,9 @@ export async function login(credentials, flow) {
     ? "/auth/student-login"
     : flow === "admin"
       ? "/auth/admin-login"
-      : "/auth/login";
+      : flow === "institutional"
+        ? "/auth/institution-login"
+        : "/auth/login";
   const response = await api.post(endpoint, credentials);
   return response.data.user;
 }

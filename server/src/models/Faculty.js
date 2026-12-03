@@ -25,5 +25,6 @@ const facultySchema = new mongoose.Schema(
 );
 
 facultySchema.index({ facultyId: 1 }, { unique: true });
+facultySchema.index({ department: 1, status: 1 });
 
 export default mongoose.model("Faculty", facultySchema);

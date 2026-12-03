@@ -647,7 +647,7 @@ router.get("/reports/:type", async (request, response) => {
   });
 });
 
-router.get("/admin/audit-logs", requireRole("Admin"), async (request, response) => {
+router.get("/admin/audit-logs", requireRole("Admin", "Principal"), async (request, response) => {
   const filters = parseReportFilters(request.query);
   if (filters.error) return fail(response, 400, filters.error);
   const query = {};

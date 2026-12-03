@@ -76,6 +76,8 @@ userSchema.pre("save", async function hashPasswordOnCreateOrChange() {
   }
 });
 
+userSchema.index({ role: 1, department: 1, status: 1 });
+
 userSchema.methods.verifyPassword = function verifyPassword(password) {
   return bcrypt.compare(password, this.passwordHash);
 };

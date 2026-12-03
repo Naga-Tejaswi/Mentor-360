@@ -8,8 +8,11 @@ import {
   CheckCircle2,
   ClipboardList,
   Download,
+  ChevronLeft,
+  ChevronRight,
   GraduationCap,
   MessageSquareText,
+  Search,
   UsersRound,
 } from "lucide-react";
 import {
@@ -87,6 +90,19 @@ function TrendPanel({ title, eyebrow, data, children, emptyText }) {
 export default function LeadershipDashboard({ principalView = false }) {
   const [filters, setFilters] = useState(initialFilters);
   const [dashboard, setDashboard] = useState(null);
+  const [hodMonitoring, setHodMonitoring] = useState(null);
+  const [hodMonitoringError, setHodMonitoringError] = useState("");
+  const [hodMonitoringLoading, setHodMonitoringLoading] = useState(true);
+  const [studentFilters, setStudentFilters] = useState({
+    search: "",
+    academicYear: "",
+    section: "",
+    mentorId: "",
+    supportStatus: "",
+    sortBy: "fullName",
+    sortOrder: "asc",
+  });
+  const [studentPage, setStudentPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reporting, setReporting] = useState(false);
@@ -115,6 +131,34 @@ export default function LeadershipDashboard({ principalView = false }) {
     loadDashboard(filters);
   }, [filters, loadDashboard]);
 
+  useEffect(() => {
+    if (principalView) return undefined;
+    let active = true;
+    setHodMonitoringLoading(true);
+    setHodMonitoringError("");
+    managementRequest("get", "/dashboard/hod/monitoring", {
+      from: filters.from,
+      to: filters.to,
+      page: studentPage,
+      pageSize: 15,
+      ...Object.fromEntries(Object.entries(studentFilters).filter(([, value]) => value !== "")),
+    })
+      .then((response) => {
+        if (active) setHodMonitoring(response);
+      })
+      .catch((requestError) => {
+        if (active) {
+          setHodMonitoringError(requestError.response?.data?.message ?? "Could not load department monitoring details.");
+        }
+      })
+      .finally(() => {
+        if (active) setHodMonitoringLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [filters.from, filters.to, principalView, studentFilters, studentPage]);
+
   const departmentSummaries = useMemo(() => dashboard?.departmentSummaries ?? [], [dashboard]);
   const overall = dashboard?.overall;
   const attendanceTrends = useMemo(
@@ -138,6 +182,12 @@ export default function LeadershipDashboard({ principalView = false }) {
   function updateFilter(event) {
     const { name, value } = event.target;
     setFilters((current) => ({ ...current, [name]: value }));
+  }
+
+  function updateStudentFilter(event) {
+    const { name, value } = event.target;
+    setStudentFilters((current) => ({ ...current, [name]: value }));
+    setStudentPage(1);
   }
 
   async function downloadReport() {
@@ -172,7 +222,20 @@ export default function LeadershipDashboard({ principalView = false }) {
         { label: "Mentoring completion", value: percentage(overall?.mentoring.completionRate), caption: `${overall?.mentoring.completed ?? 0} completed of ${overall?.mentoring.total ?? 0} sessions`, icon: CheckCircle2 },
         { label: "Attendance", value: percentage(overall?.attendance.percentage), caption: `${overall?.attendance.attendedSessions ?? 0} attended of ${overall?.attendance.conductedSessions ?? 0} sessions`, icon: CalendarDays },
       ]
-    : [
+    : hodMonitoring?.department
+      ? [
+          { label: "Total students", value: hodMonitoring.department.totalStudents, caption: "Active department profiles", icon: GraduationCap },
+          { label: "Mentors & faculty", value: hodMonitoring.department.totalFaculty, caption: "Active faculty profiles", icon: UsersRound },
+          { label: "Active student accounts", value: hodMonitoring.department.activeStudentAccounts, caption: "Linked accounts currently active", icon: CheckCircle2 },
+          { label: "Average attendance", value: percentage(hodMonitoring.department.averageAttendancePercentage), caption: `Minimum required ${percentage(hodMonitoring.department.attendanceThresholdPercentage)}`, icon: CalendarDays },
+          { label: "Attendance shortage", value: hodMonitoring.department.attendanceShortageStudents, caption: "Students below the configured threshold", icon: AlertTriangle },
+          { label: "Average academic performance", value: percentage(hodMonitoring.department.averageAcademicPerformance), caption: "Latest recorded semester percentage", icon: BarChart3 },
+          { label: "Students with backlogs", value: hodMonitoring.department.studentsWithBacklogs, caption: "From verified academic records", icon: ClipboardList },
+          { label: "Requiring academic support", value: hodMonitoring.department.studentsRequiringAcademicSupport, caption: "High or very high available support indicators", icon: AlertTriangle },
+          { label: "Pending support requests", value: hodMonitoring.department.pendingSupportRequests, caption: "Open or in progress", icon: MessageSquareText },
+          { label: "Completed mentoring sessions", value: hodMonitoring.department.completedMentoringSessions, caption: `Of ${hodMonitoring.department.totalMentoringSessions} in the selected period`, icon: CheckCircle2 },
+        ]
+      : [
         { label: "Students", value: overall?.totals.students, caption: "Active department profiles", icon: GraduationCap },
         { label: "Faculty", value: overall?.totals.faculty, caption: "Active department profiles", icon: UsersRound },
         { label: "Active mentor assignments", value: overall?.totals.activeMentorAssignments, caption: "Current assignments in this department", icon: Activity },
@@ -183,6 +246,10 @@ export default function LeadershipDashboard({ principalView = false }) {
         { label: "Mentoring completion", value: percentage(overall?.mentoring.completionRate), caption: `${overall?.mentoring.completed ?? 0} completed of ${overall?.mentoring.total ?? 0} sessions`, icon: CheckCircle2 },
         { label: "Attendance", value: percentage(overall?.attendance.percentage), caption: `${overall?.attendance.attendedSessions ?? 0} attended of ${overall?.attendance.conductedSessions ?? 0} sessions`, icon: CalendarDays },
       ];
+  const sectionAttendance = (hodMonitoring?.reports?.sectionAttendance ?? []).map((row) => ({
+    ...row,
+    label: `Year ${row.academicYear} · ${row.section}`,
+  }));
 
   return (
     <div className="admin-page leadership-dashboard">
@@ -192,7 +259,9 @@ export default function LeadershipDashboard({ principalView = false }) {
           <h1>{principalView ? "Principal dashboard" : "HOD dashboard"}</h1>
           <p>{principalView
             ? "Institution-level indicators and department comparisons. Individual student records and confidential notes are not shown."
-            : "Department-scoped student support, mentor workload, attendance, and request indicators."}</p>
+            : hodMonitoring?.department
+              ? `${hodMonitoring.department.departmentName} (${hodMonitoring.department.departmentCode}) · Department-scoped student support, mentor workload, attendance, and request indicators.`
+              : "Department-scoped student support, mentor workload, attendance, and request indicators."}</p>
         </div>
         <span className="data-source-label"><Activity size={14} /> LIVE DATABASE DATA</span>
       </div>
@@ -222,6 +291,7 @@ export default function LeadershipDashboard({ principalView = false }) {
       </form>
 
       {error && <div className="form-message form-message--error" role="alert">{error}</div>}
+      {hodMonitoringError && <div className="form-message form-message--error" role="alert">{hodMonitoringError}</div>}
       {loading && !dashboard
         ? <div className="loading-panel" role="status">Loading dashboard…</div>
         : (
@@ -327,8 +397,30 @@ export default function LeadershipDashboard({ principalView = false }) {
             ) : (
               <>
                 <section className="management-panel">
-                  <div className="panel-heading"><div><div className="eyebrow eyebrow--muted">MENTOR ACTIVITY</div><h2>Workload and recent activity</h2></div></div>
-                  {dashboard?.mentorWorkload?.length
+                  <div className="panel-heading"><div><div className="eyebrow eyebrow--muted">MENTOR MONITORING</div><h2>Department mentors and faculty</h2></div></div>
+                  {hodMonitoringLoading && !hodMonitoring
+                    ? <div className="loading-panel" role="status">Loading mentor monitoring…</div>
+                    : hodMonitoring?.mentors?.length
+                    ? <div className="table-scroll">
+                        <table className="management-table">
+                          <thead><tr><th>Mentor</th><th>Faculty ID</th><th>Designation</th><th>Institutional email</th><th>Assigned students</th><th>Sessions completed</th><th>Sessions pending</th><th>Pending requests</th><th>Recent activity</th><th>Profile</th></tr></thead>
+                          <tbody>{hodMonitoring.mentors.map((mentor) => (
+                            <tr key={mentor.mentorId}>
+                              <td>{mentor.mentorName}</td>
+                              <td>{mentor.facultyId ?? "—"}</td>
+                              <td>{mentor.designation ?? "—"}</td>
+                              <td>{mentor.email ?? "—"}</td>
+                              <td>{mentor.activeMentees}</td>
+                              <td>{mentor.completedSessions}</td>
+                              <td>{mentor.pendingSessions}</td>
+                              <td>{mentor.pendingRequests}</td>
+                              <td>{mentor.lastActivityAt ? new Date(mentor.lastActivityAt).toLocaleDateString() : "No activity in period"}</td>
+                              <td><Link to={`/faculty/${mentor.facultyProfileId}`}>Review profile</Link></td>
+                            </tr>
+                          ))}</tbody>
+                        </table>
+                      </div>
+                    : dashboard?.mentorWorkload?.length
                     ? <div className="table-scroll">
                         <table className="management-table">
                           <thead><tr><th>Mentor</th><th>Designation</th><th>Active mentees</th><th>Capacity</th><th>Sessions</th><th>Completed</th><th>Last activity</th></tr></thead>
@@ -338,6 +430,185 @@ export default function LeadershipDashboard({ principalView = false }) {
                         </table>
                       </div>
                     : <div className="empty-state"><UsersRound size={22} /><strong>No active faculty records</strong><span>Mentor workload will appear when faculty profiles are active.</span></div>}
+                </section>
+                <section className="leadership-chart-grid" aria-label="Department reports">
+                  <TrendPanel
+                    data={hodMonitoring?.reports?.yearWiseStrength ?? []}
+                    emptyText="Student strength will appear when active students are recorded."
+                    eyebrow="STUDENT STRENGTH"
+                    title="Year-wise student strength"
+                  >
+                    <ResponsiveContainer height="100%" width="100%">
+                      <BarChart data={hodMonitoring?.reports?.yearWiseStrength ?? []}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="academicYear" />
+                        <YAxis allowDecimals={false} />
+                        <Tooltip />
+                        <Bar dataKey="students" name="Students" fill="var(--primary)" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </TrendPanel>
+                  <TrendPanel
+                    data={sectionAttendance}
+                    emptyText="Section attendance will appear when attendance is recorded in the selected date range."
+                    eyebrow="SECTION ATTENDANCE"
+                    title="Attendance by year and section"
+                  >
+                    <ResponsiveContainer height="100%" width="100%">
+                      <BarChart data={sectionAttendance}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="label" />
+                        <YAxis domain={[0, 100]} />
+                        <Tooltip formatter={(value) => `${value}%`} />
+                        <Bar dataKey="percentage" name="Attendance" fill="var(--green)" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </TrendPanel>
+                  <TrendPanel
+                    data={hodMonitoring?.reports?.subjectAttendance ?? []}
+                    emptyText="Subject attendance will appear when class sessions are recorded in the selected date range."
+                    eyebrow="SUBJECT ATTENDANCE"
+                    title="Subject attendance overview"
+                  >
+                    <ResponsiveContainer height="100%" width="100%">
+                      <BarChart data={hodMonitoring?.reports?.subjectAttendance ?? []}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="code" />
+                        <YAxis domain={[0, 100]} />
+                        <Tooltip formatter={(value) => `${value}%`} />
+                        <Bar dataKey="percentage" name="Attendance" fill="var(--primary)" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </TrendPanel>
+                  <TrendPanel
+                    data={hodMonitoring?.reports?.academicPerformanceTrends ?? []}
+                    emptyText="Semester results will appear when verified academic results are available."
+                    eyebrow="ACADEMIC PERFORMANCE"
+                    title="Academic performance trends"
+                  >
+                    <ResponsiveContainer height="100%" width="100%">
+                      <LineChart data={hodMonitoring?.reports?.academicPerformanceTrends ?? []}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="label" />
+                        <YAxis domain={[0, 100]} />
+                        <Tooltip />
+                        <Legend />
+                        <Line dataKey="averagePercentage" name="Average percentage" stroke="var(--primary)" strokeWidth={2} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </TrendPanel>
+                  <TrendPanel
+                    data={hodMonitoring?.reports?.backlogStatistics ?? []}
+                    emptyText="Backlog statistics will appear when academic records are available."
+                    eyebrow="ACADEMIC SUPPORT"
+                    title="Students with backlogs by year"
+                  >
+                    <ResponsiveContainer height="100%" width="100%">
+                      <BarChart data={hodMonitoring?.reports?.backlogStatistics ?? []}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="academicYear" />
+                        <YAxis allowDecimals={false} />
+                        <Tooltip />
+                        <Bar dataKey="studentsWithBacklogs" name="Students with backlogs" fill="var(--warning)" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </TrendPanel>
+                  <section className="management-panel leadership-chart-panel">
+                    <div className="panel-heading"><div><div className="eyebrow eyebrow--muted">STUDENT SUPPORT</div><h2>Risk indicators and requests</h2></div></div>
+                    <div className="table-scroll">
+                      <table className="management-table">
+                        <thead><tr><th>Category / status</th><th>Students / requests</th></tr></thead>
+                        <tbody>
+                          {(hodMonitoring?.reports?.studentSupport?.riskCategories ?? []).map((row) => (
+                            <tr key={`risk-${row.category}`}><td>{row.category}</td><td>{row.students}</td></tr>
+                          ))}
+                          {(hodMonitoring?.reports?.studentSupport?.requestsByStatus ?? []).map((row) => (
+                            <tr key={`request-${row.status}`}><td>{row.status} requests</td><td>{row.count}</td></tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {!hodMonitoring?.reports?.studentSupport?.riskCategories?.length &&
+                      !hodMonitoring?.reports?.studentSupport?.requestsByStatus?.length && (
+                        <div className="empty-state"><MessageSquareText size={22} /><strong>No support data recorded</strong><span>Risk assessments and student requests will appear here when available.</span></div>
+                      )}
+                  </section>
+                </section>
+                <section className="management-panel">
+                  <div className="panel-heading">
+                    <div><div className="eyebrow eyebrow--muted">STUDENT MONITORING</div><h2>Department students</h2></div>
+                    <span>{hodMonitoring?.pagination?.total ?? 0} matching records</span>
+                  </div>
+                  <div className="leadership-filters leadership-student-filters">
+                    <label className="leadership-search"><span>Search students</span><div><Search size={16} /><input aria-label="Search students" name="search" onChange={updateStudentFilter} placeholder="Name, registration number, or email" value={studentFilters.search} /></div></label>
+                    <label>Year of study
+                      <select aria-label="Filter by year" name="academicYear" onChange={updateStudentFilter} value={studentFilters.academicYear}>
+                        <option value="">All years</option>
+                        {(hodMonitoring?.filters?.academicYears ?? []).map((year) => <option key={year} value={year}>Year {year}</option>)}
+                      </select>
+                    </label>
+                    <label>Section
+                      <select aria-label="Filter by section" name="section" onChange={updateStudentFilter} value={studentFilters.section}>
+                        <option value="">All sections</option>
+                        {(hodMonitoring?.filters?.sections ?? []).map((section) => <option key={section} value={section}>{section}</option>)}
+                      </select>
+                    </label>
+                    <label>Mentor
+                      <select aria-label="Filter by mentor" name="mentorId" onChange={updateStudentFilter} value={studentFilters.mentorId}>
+                        <option value="">All mentors</option>
+                        {(hodMonitoring?.filters?.mentors ?? []).map((mentor) => <option key={mentor.mentorId} value={mentor.mentorId}>{mentor.mentorName}</option>)}
+                      </select>
+                    </label>
+                    <label>Support status
+                      <select aria-label="Filter by support status" name="supportStatus" onChange={updateStudentFilter} value={studentFilters.supportStatus}>
+                        <option value="">All statuses</option>
+                        {(hodMonitoring?.filters?.supportStatuses ?? []).map((status) => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}
+                      </select>
+                    </label>
+                    <label>Sort by
+                      <select aria-label="Sort students by" name="sortBy" onChange={updateStudentFilter} value={studentFilters.sortBy}>
+                        <option value="fullName">Name</option><option value="studentId">Registration number</option><option value="academicYear">Year</option><option value="section">Section</option>
+                      </select>
+                    </label>
+                    <label>Order
+                      <select aria-label="Sort order" name="sortOrder" onChange={updateStudentFilter} value={studentFilters.sortOrder}>
+                        <option value="asc">Ascending</option><option value="desc">Descending</option>
+                      </select>
+                    </label>
+                  </div>
+                  {hodMonitoringLoading
+                    ? <div className="loading-panel" role="status">Loading department students…</div>
+                    : hodMonitoring?.students?.length
+                      ? <>
+                          <div className="table-scroll">
+                            <table className="management-table">
+                              <thead><tr><th>Student</th><th>Registration no.</th><th>Email</th><th>Year / Section</th><th>Semester</th><th>Mentor</th><th>Attendance</th><th>Academic performance</th><th>Backlogs</th><th>Support status</th><th>Account</th></tr></thead>
+                              <tbody>{hodMonitoring.students.map((student) => (
+                                <tr key={student.id}>
+                                  <td><Link to={`/students/${student.id}`}>{student.name}</Link></td>
+                                  <td>{student.studentId}</td>
+                                  <td>{student.institutionalEmail}</td>
+                                  <td>{student.academicYear} / {student.section ?? "—"}</td>
+                                  <td>{student.semester ?? "—"}</td>
+                                  <td>{student.assignedMentor?.name ?? "Unassigned"}</td>
+                                  <td>{percentage(student.attendance.percentage)}{student.attendance.eligibilityStatus === "shortage" ? " · Shortage" : ""}</td>
+                                  <td>{student.academicPerformance ? `${percentage(student.academicPerformance.percentage)} · SGPA ${student.academicPerformance.sgpa ?? "—"}` : "No results"}</td>
+                                  <td>{student.backlogCount ?? "Not recorded"}</td>
+                                  <td>{student.supportStatus}</td>
+                                  <td>{student.accountStatus}</td>
+                                </tr>
+                              ))}</tbody>
+                            </table>
+                          </div>
+                          <div className="leadership-pagination">
+                            <span>Page {hodMonitoring.pagination.page} of {Math.max(hodMonitoring.pagination.totalPages, 1)}</span>
+                            <div>
+                              <button aria-label="Previous page" className="button button--secondary" disabled={studentPage <= 1 || hodMonitoringLoading} onClick={() => setStudentPage((page) => page - 1)} type="button"><ChevronLeft size={16} /> Previous</button>
+                              <button aria-label="Next page" className="button button--secondary" disabled={studentPage >= hodMonitoring.pagination.totalPages || hodMonitoringLoading} onClick={() => setStudentPage((page) => page + 1)} type="button">Next <ChevronRight size={16} /></button>
+                            </div>
+                          </div>
+                        </>
+                      : <div className="empty-state"><GraduationCap size={22} /><strong>No students match these filters</strong><span>Try changing the search or filters, or add active student profiles to this department.</span></div>}
                 </section>
                 <section className="management-panel">
                   <div className="panel-heading"><div><div className="eyebrow eyebrow--muted">FOLLOW-UP QUEUE</div><h2>Overdue follow-ups</h2></div></div>

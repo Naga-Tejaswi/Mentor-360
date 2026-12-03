@@ -19,10 +19,10 @@ import Faculty from "../models/Faculty.js";
 import {
   getSessionCookieOptions,
   requireAuth,
-  requireRole,
   signAccessToken,
 } from "../middleware/auth.js";
 import { requireCsrf } from "../middleware/csrf.js";
+import { requirePermission } from "../middleware/rbac.js";
 import { calculateAttendanceSummary } from "./academicRecords.js";
 import {
   calculateAttendanceMetrics,
@@ -75,7 +75,9 @@ function safeStudentProfile(student, department, user) {
     section: student.section,
     enrollmentStatus: student.enrollmentStatus,
     status: student.status,
+    accountStatus: user?.status ?? student.status,
     accountCreatedAt: user?.createdAt ?? student.createdAt ?? null,
+    lastLoginAt: user?.lastLoginAt ?? null,
   };
 }
 
@@ -99,9 +101,15 @@ function safeAcademicRecord(record) {
     semester: record.semester,
     internalMarks: record.internalMarks ?? null,
     maxMarks: record.maxMarks ?? null,
+    assignmentMarks: record.assignmentMarks ?? null,
+    assignmentMaxMarks: record.assignmentMaxMarks ?? null,
     assignmentsCompleted: record.assignmentsCompleted ?? null,
     assignmentsTotal: record.assignmentsTotal ?? null,
+    practicalMarks: record.practicalMarks ?? null,
+    practicalMaxMarks: record.practicalMaxMarks ?? null,
     backlog: record.backlog ?? null,
+    academicRemarks: record.academicRemarks ?? null,
+    improvementRecommendations: record.improvementRecommendations ?? null,
     updatedAt: record.updatedAt,
   };
 }
@@ -283,7 +291,7 @@ async function loadStudentDashboard(user, response) {
   };
 }
 
-router.use("/student", requireAuth, requireRole("Student"));
+router.use("/student", requireAuth, requirePermission("student:self:read"));
 
 router.get("/student/dashboard", async (request, response) => {
   const dashboard = await loadStudentDashboard(request.authUser, response);

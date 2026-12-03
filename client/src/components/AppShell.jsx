@@ -58,7 +58,7 @@ function Sidebar({ isOpen, onNavigate, user }) {
     : user?.role === "HOD"
       ? [
           ...navigationItems.filter((item) => item.path !== "/reports"),
-          { label: "HOD dashboard", path: "/hod", icon: LayoutDashboard },
+          { label: "HOD dashboard", path: "/hod/dashboard", icon: LayoutDashboard },
           { label: "Attendance & academics", path: "/academic-management", icon: BookOpenCheck },
           { label: "Mentoring sessions", path: "/mentoring-sessions", icon: CalendarCheck2 },
           { label: "Student requests", path: "/requests", icon: MessageSquareText },
@@ -67,14 +67,15 @@ function Sidebar({ isOpen, onNavigate, user }) {
         ]
       : user?.role === "Principal"
         ? [
-            { label: "Support trends", path: "/principal", icon: LayoutDashboard },
+            { label: "Support trends", path: "/principal/dashboard", icon: LayoutDashboard },
             { label: "Attendance & academics", path: "/academic-management", icon: BookOpenCheck },
             { label: "Feedback analytics", path: "/feedback", icon: MessageSquareText },
             { label: "Reports", path: "/reports", icon: FileText },
+            { label: "Audit logs", path: "/admin/audit-logs", icon: ClipboardCheck },
           ]
         : [
-            { label: "Support dashboard", path: "/mentor", icon: LayoutDashboard },
-            { label: "Attendance", path: "/academic-management", icon: CalendarCheck2 },
+            { label: "Support dashboard", path: "/mentor/dashboard", icon: LayoutDashboard },
+            { label: "Attendance & academics", path: "/academic-management", icon: BookOpenCheck },
             { label: "Mentoring sessions", path: "/mentoring-sessions", icon: CalendarCheck2 },
             { label: "Student requests", path: "/requests", icon: MessageSquareText },
             { label: "Feedback trends", path: "/feedback", icon: MessageSquareText },

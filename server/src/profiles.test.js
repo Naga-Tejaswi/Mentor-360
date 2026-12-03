@@ -2,13 +2,18 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import request from "supertest";
+import AcademicSettings from "./models/AcademicSettings.js";
 import app from "./app.js";
+import AuditLog from "./models/AuditLog.js";
 import AcademicRecord from "./models/AcademicRecord.js";
 import AttendanceRecord from "./models/AttendanceRecord.js";
+import Department from "./models/Department.js";
 import Faculty from "./models/Faculty.js";
 import MentorAssignment from "./models/MentorAssignment.js";
+import Notification from "./models/Notification.js";
 import Student from "./models/Student.js";
 import User from "./models/User.js";
+import { signAccessToken } from "./middleware/auth.js";
 import {
   canManageDepartment,
   deactivateLinkedUser,
@@ -23,6 +28,29 @@ import {
 } from "./routes/profiles.js";
 
 const departmentId = "64b000000000000000000010";
+process.env.JWT_SECRET = "test-jwt-secret-that-is-long-enough-for-security";
+process.env.CSRF_SECRET = "test-csrf-secret-that-is-long-enough-for-security";
+process.env.NODE_ENV = "test";
+
+function mockQuery(value) {
+  const query = {
+    select() { return query; },
+    populate() { return query; },
+    lean() { return query; },
+    then(resolve, reject) {
+      return Promise.resolve(value).then(resolve, reject);
+    },
+  };
+  return query;
+}
+
+async function csrfFor(user) {
+  const csrf = await request(app).get("/api/auth/csrf");
+  return {
+    cookie: `${csrf.headers["set-cookie"][0].split(";")[0]}; mentor_session=${signAccessToken(user)}`,
+    token: csrf.body.csrfToken,
+  };
+}
 
 describe("Phase 4 profile backend", () => {
   it("allows administrators globally and limits HOD operations to their department", () => {
@@ -40,6 +68,173 @@ describe("Phase 4 profile backend", () => {
     ]);
     assert.equal(student.status, 401);
     assert.equal(assignment.status, 401);
+  });
+
+  it("provisions a new mentor student only in the authenticated department and assigns the authenticated mentor", async () => {
+    const originals = {
+      userFindById: User.findById,
+      userExists: User.exists,
+      userCreate: User.create,
+      settingsFindOne: AcademicSettings.findOne,
+      departmentFindById: Department.findById,
+      facultyFindOne: Faculty.findOne,
+      facultyUpdateOne: Faculty.updateOne,
+      studentExists: Student.exists,
+      studentCreate: Student.create,
+      studentUpdateOne: Student.updateOne,
+      assignmentCreate: MentorAssignment.create,
+      auditCreate: AuditLog.create,
+      notificationUpdate: Notification.updateOne,
+    };
+    const mentor = {
+      _id: "64b000000000000000000030",
+      role: "Faculty/Mentor",
+      department: departmentId,
+      status: "active",
+      tokenVersion: 0,
+    };
+    const studentUserId = "64b000000000000000000031";
+    const studentProfileId = "64b000000000000000000032";
+    const facultyProfileId = "64b000000000000000000033";
+    const faculty = {
+      _id: facultyProfileId,
+      user: mentor._id,
+      department: departmentId,
+      facultyId: "FAC-10",
+      designation: "Mentor",
+    };
+    let createdUser;
+    let createdStudent;
+    let createdAssignment;
+    let facultyLookupFilter;
+    try {
+      User.findById = (id) => mockQuery(id === mentor._id ? mentor : null);
+      User.exists = async () => false;
+      User.create = async (attributes) => {
+        createdUser = { _id: studentUserId, ...attributes };
+        return createdUser;
+      };
+      Department.findById = () => mockQuery({ status: "active" });
+      AcademicSettings.findOne = () => ({
+        sort() { return this; },
+        select() { return this; },
+        lean: async () => ({ enrollmentStatus: "open" }),
+      });
+      Faculty.findOne = (filter) => {
+        facultyLookupFilter = filter;
+        return mockQuery(faculty);
+      };
+      Faculty.updateOne = async () => ({ modifiedCount: 1 });
+      Student.exists = async () => false;
+      Student.create = async (attributes) => {
+        createdStudent = { _id: studentProfileId, ...attributes };
+        return createdStudent;
+      };
+      Student.updateOne = async () => ({ modifiedCount: 1 });
+      MentorAssignment.create = async (attributes) => {
+        createdAssignment = { _id: "64b000000000000000000034", ...attributes };
+        return createdAssignment;
+      };
+      AuditLog.create = async () => ({ _id: "64b000000000000000000035" });
+      Notification.updateOne = async () => ({ upsertedCount: 0 });
+
+      const csrf = await csrfFor(mentor);
+      const response = await request(app)
+        .post("/api/students")
+        .set("Cookie", csrf.cookie)
+        .set("X-CSRF-Token", csrf.token)
+        .send({
+          studentId: "S-301",
+          fullName: "Assigned Student",
+          institutionalEmail: "assigned@college.edu",
+          academicYear: 2,
+          semester: 3,
+          section: "A",
+          profileInfo: { course: "Computer Science", phoneNumber: "+1 206 555 0142" },
+        });
+
+      assert.equal(response.status, 201);
+      assert.equal(createdUser.role, "Student");
+      assert.equal(createdUser.department, departmentId);
+      assert.equal(createdStudent.user, studentUserId);
+      assert.equal(createdStudent.department, departmentId);
+      assert.deepEqual(facultyLookupFilter, {
+        user: mentor._id,
+        department: departmentId,
+        status: "active",
+        mentorAvailability: true,
+      });
+      assert.equal(createdAssignment.mentor, mentor._id);
+      assert.equal(createdAssignment.student, studentUserId);
+      assert.equal(createdAssignment.facultyProfile, facultyProfileId);
+      assert.equal(createdAssignment.studentProfile, studentProfileId);
+      assert.equal(createdAssignment.assignedBy, mentor._id);
+      assert.equal(response.body.provisionedAccount.user.email, "assigned@college.edu");
+      assert.ok(response.body.provisionedAccount.passwordSetupToken);
+      assert.equal(JSON.stringify(response.body).includes("passwordHash"), false);
+      assert.equal(JSON.stringify(response.body).includes("passwordResetTokenHash"), false);
+    } finally {
+      User.findById = originals.userFindById;
+      User.exists = originals.userExists;
+      User.create = originals.userCreate;
+      AcademicSettings.findOne = originals.settingsFindOne;
+      Department.findById = originals.departmentFindById;
+      Faculty.findOne = originals.facultyFindOne;
+      Faculty.updateOne = originals.facultyUpdateOne;
+      Student.exists = originals.studentExists;
+      Student.create = originals.studentCreate;
+      Student.updateOne = originals.studentUpdateOne;
+      MentorAssignment.create = originals.assignmentCreate;
+      AuditLog.create = originals.auditCreate;
+      Notification.updateOne = originals.notificationUpdate;
+    }
+  });
+
+  it("rejects mentor student creation for another department or another mentor", async () => {
+    const originals = {
+      userFindById: User.findById,
+      facultyFindOne: Faculty.findOne,
+    };
+    const mentor = {
+      _id: "64b000000000000000000036",
+      role: "Faculty/Mentor",
+      department: departmentId,
+      status: "active",
+      tokenVersion: 0,
+    };
+    try {
+      User.findById = (id) => mockQuery(id === mentor._id ? mentor : null);
+      Faculty.findOne = () => mockQuery({
+        _id: "64b000000000000000000037",
+        user: mentor._id,
+        department: departmentId,
+      });
+      const csrf = await csrfFor(mentor);
+      const base = {
+        studentId: "S-302",
+        fullName: "Assigned Student",
+        institutionalEmail: "assigned2@college.edu",
+        academicYear: 2,
+        semester: 3,
+        section: "A",
+      };
+      const wrongDepartment = await request(app)
+        .post("/api/students")
+        .set("Cookie", csrf.cookie)
+        .set("X-CSRF-Token", csrf.token)
+        .send({ ...base, departmentId: "64b000000000000000000011" });
+      assert.equal(wrongDepartment.status, 403);
+
+      const wrongMentor = await request(app)
+        .post("/api/students")
+        .set("Cookie", csrf.cookie)
+        .set("X-CSRF-Token", csrf.token)
+        .send({ ...base, mentorId: "64b000000000000000000038" });
+      assert.equal(wrongMentor.status, 403);
+    } finally {
+      User.findById = originals.userFindById;
+      Faculty.findOne = originals.facultyFindOne;
+    }
   });
 
   it("enforces capacity with a single conditional atomic increment under concurrency", async () => {
@@ -109,6 +304,9 @@ describe("Phase 4 profile backend", () => {
     });
     assert.deepEqual(studentListSort("year", "asc"), {
       sort: { academicYear: 1, _id: 1 },
+    });
+    assert.deepEqual(studentListSort("semester", "desc"), {
+      sort: { semester: -1, _id: 1 },
     });
     assert.match(studentListSort("password", "asc").error, /sortBy/);
     assert.match(studentListSort("name", "sideways").error, /sortOrder/);

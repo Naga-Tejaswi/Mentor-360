@@ -29,6 +29,7 @@ import FacultyProfilePage from "./pages/FacultyProfilePage.jsx";
 import MentoringSessionsPage from "./pages/MentoringSessionsPage.jsx";
 import StudentRequestsPage from "./pages/StudentRequestsPage.jsx";
 import SupportDashboard from "./pages/SupportDashboard.jsx";
+import MentorDashboardPage from "./pages/MentorDashboardPage.jsx";
 import LeadershipDashboard from "./pages/LeadershipDashboard.jsx";
 import ReportsPage from "./pages/ReportsPage.jsx";
 import AuditLogsPage from "./pages/AuditLogsPage.jsx";
@@ -93,7 +94,7 @@ function RoutedApp() {
         path="/login"
         element={
           <GuestOnly>
-            <LoginPage />
+            <LoginPage roleMode="institutional" />
           </GuestOnly>
         }
       />
@@ -103,6 +104,10 @@ function RoutedApp() {
       />
       <Route
         path="/admin-login"
+        element={<GuestOnly><LoginPage roleMode="institutional" /></GuestOnly>}
+      />
+      <Route
+        path="/administrator-login"
         element={<GuestOnly><LoginPage roleMode="admin" /></GuestOnly>}
       />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -171,7 +176,7 @@ function RoutedApp() {
       <Route
         path="/admin/audit-logs"
         element={
-          <ProtectedWorkspace roles={["Admin"]} title="Audit logs">
+          <ProtectedWorkspace roles={["Admin", "Principal"]} title="Audit logs">
             <AuditLogsPage />
           </ProtectedWorkspace>
         }
@@ -265,9 +270,25 @@ function RoutedApp() {
         }
       />
       <Route
+        path="/principal/dashboard"
+        element={
+          <ProtectedWorkspace roles={["Principal"]} title="Principal dashboard">
+            <LeadershipDashboard principalView />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
         path="/hod"
         element={
           <ProtectedWorkspace roles={["HOD"]} title="HOD workspace">
+            <LeadershipDashboard />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/hod/dashboard"
+        element={
+          <ProtectedWorkspace roles={["HOD"]} title="HOD dashboard">
             <LeadershipDashboard />
           </ProtectedWorkspace>
         }
@@ -277,6 +298,14 @@ function RoutedApp() {
         element={
           <ProtectedWorkspace roles={["Faculty/Mentor"]} title="Mentor workspace">
             <SupportDashboard />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/mentor/dashboard"
+        element={
+          <ProtectedWorkspace roles={["Faculty/Mentor"]} title="Mentor dashboard">
+            <MentorDashboardPage />
           </ProtectedWorkspace>
         }
       />

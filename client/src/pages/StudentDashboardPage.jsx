@@ -45,6 +45,9 @@ export default function StudentDashboardPage() {
   if (!dashboard) return <div className="form-message form-message--error" role="alert">Your student dashboard could not be displayed.</div>;
 
   const { profile, attendanceSummary, latestAcademic, pendingRequestCount, unreadNotificationCount, riskAssessment } = dashboard;
+  const recentAcademicRecords = [...(dashboard.academicRecords ?? [])]
+    .sort((left, right) => new Date(right.updatedAt ?? 0) - new Date(left.updatedAt ?? 0))
+    .slice(0, 3);
   const average = latestAcademic?.percentage;
   const academicResult = latestAcademic?.sgpa == null
     ? average == null ? "Not available" : `${Number(average).toFixed(1)}%`
@@ -128,6 +131,39 @@ export default function StudentDashboardPage() {
             : `${riskAssessment.score}/${riskAssessment.maximumScore}`}</strong>
           <small>{riskAssessment?.category ?? "Assessment not available"} · View explanation</small>
         </Link>
+      </section>
+
+      <section aria-labelledby="student-dashboard-academics-heading" className="academic-panel student-dashboard-academics">
+        <div className="academic-panel-heading academic-panel-heading--compact">
+          <div>
+            <h2 id="student-dashboard-academics-heading">Recent subject assessments</h2>
+            <p>Assessment data most recently updated by your institution.</p>
+          </div>
+          <Link className="text-link" to="/student/academic-records">View academic records</Link>
+        </div>
+        {recentAcademicRecords.length === 0 ? (
+          <div className="academic-empty-state">No subject assessment marks have been recorded yet.</div>
+        ) : (
+          <div className="academic-table-scroll">
+            <table className="academic-results-table">
+              <thead>
+                <tr><th scope="col">Subject</th><th scope="col">Semester</th><th scope="col">Internal</th><th scope="col">Assignment marks</th><th scope="col">Practical / lab</th><th scope="col">Academic guidance</th></tr>
+              </thead>
+              <tbody>
+                {recentAcademicRecords.map((record) => (
+                  <tr key={record.id}>
+                    <td><strong>{record.subject?.code ?? "Subject"}</strong><span>{record.subject?.name ?? "Name unavailable"}</span></td>
+                    <td>{record.semester}</td>
+                    <td>{record.internalMarks == null || record.maxMarks == null ? "Not recorded" : `${record.internalMarks} / ${record.maxMarks}`}</td>
+                    <td>{record.assignmentMarks == null || record.assignmentMaxMarks == null ? "Not recorded" : `${record.assignmentMarks} / ${record.assignmentMaxMarks}`}</td>
+                    <td>{record.practicalMarks == null || record.practicalMaxMarks == null ? "Not recorded" : `${record.practicalMarks} / ${record.practicalMaxMarks}`}</td>
+                    <td>{record.improvementRecommendations || record.academicRemarks || "No guidance recorded"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

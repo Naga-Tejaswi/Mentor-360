@@ -21,7 +21,7 @@ export default function ForgotPasswordPage() {
           <Link className="button button--secondary" to="/student-login">
             <ArrowLeft aria-hidden="true" size={16} /> Student sign in
           </Link>
-          <Link className="button button--secondary" to="/admin-login">Admin sign in</Link>
+          <Link className="button button--secondary" to="/administrator-login">Admin sign in</Link>
         </div>
       </section>
     </main>

@@ -31,9 +31,15 @@ function blankAcademicRecord() {
     semester: "",
     internalMarks: "",
     maxMarks: "",
+    assignmentMarks: "",
+    assignmentMaxMarks: "",
     assignmentsCompleted: "",
     assignmentsTotal: "",
+    practicalMarks: "",
+    practicalMaxMarks: "",
     backlog: "",
+    academicRemarks: "",
+    improvementRecommendations: "",
     previousPerformance: null,
   };
 }
@@ -57,9 +63,15 @@ function academicRecordForm(record) {
     semester: String(record.semester ?? ""),
     internalMarks: record.internalMarks == null ? "" : String(record.internalMarks),
     maxMarks: record.maxMarks == null ? "" : String(record.maxMarks),
+    assignmentMarks: record.assignmentMarks == null ? "" : String(record.assignmentMarks),
+    assignmentMaxMarks: record.assignmentMaxMarks == null ? "" : String(record.assignmentMaxMarks),
     assignmentsCompleted: record.assignmentsCompleted == null ? "" : String(record.assignmentsCompleted),
     assignmentsTotal: record.assignmentsTotal == null ? "" : String(record.assignmentsTotal),
+    practicalMarks: record.practicalMarks == null ? "" : String(record.practicalMarks),
+    practicalMaxMarks: record.practicalMaxMarks == null ? "" : String(record.practicalMaxMarks),
     backlog: record.backlog == null ? "" : String(record.backlog),
+    academicRemarks: record.academicRemarks ?? "",
+    improvementRecommendations: record.improvementRecommendations ?? "",
   };
 }
 
@@ -93,7 +105,8 @@ function Pager({ page, pages, onChange, label }) {
 
 export default function AcademicManagementPage() {
   const { user } = useAuth();
-  const canEditAcademics = ["Admin", "Principal", "HOD"].includes(user.role);
+  const canManageAttendance = ["Admin", "HOD", "Faculty/Mentor"].includes(user.role);
+  const canEditAcademics = ["Admin", "HOD", "Faculty/Mentor"].includes(user.role);
   const [activeTab, setActiveTab] = useState("attendance");
   const [departments, setDepartments] = useState([]);
   const [subjects, setSubjects] = useState([]);
@@ -246,7 +259,7 @@ export default function AcademicManagementPage() {
 
   useEffect(() => {
     let active = true;
-    if (!academicStudentId || !canEditAcademics) {
+    if (!academicStudentId) {
       setAcademicRecords([]);
       setSemesterResults([]);
       setBacklogCount("");
@@ -392,9 +405,15 @@ export default function AcademicManagementPage() {
         semester: Number(record.semester),
         internalMarks: numberField(record.internalMarks),
         maxMarks: numberField(record.maxMarks),
+        assignmentMarks: numberField(record.assignmentMarks),
+        assignmentMaxMarks: numberField(record.assignmentMaxMarks),
         assignmentsCompleted: numberField(record.assignmentsCompleted),
         assignmentsTotal: numberField(record.assignmentsTotal),
+        practicalMarks: numberField(record.practicalMarks),
+        practicalMaxMarks: numberField(record.practicalMaxMarks),
         backlog: record.backlog === "" ? null : record.backlog === "true",
+        academicRemarks: record.academicRemarks.trim() || null,
+        improvementRecommendations: record.improvementRecommendations.trim() || null,
         ...(record.previousPerformance !== undefined
           ? { previousPerformance: record.previousPerformance }
           : {}),
@@ -449,7 +468,9 @@ export default function AcademicManagementPage() {
         <div>
           <div className="eyebrow eyebrow--muted">ACADEMIC SERVICES</div>
           <h1>Attendance &amp; academic records</h1>
-          <p>Record class attendance and maintain verified academic information for student portal access.</p>
+          <p>{user.role === "Faculty/Mentor"
+            ? "Manage class attendance and verified academic records for students assigned to you."
+            : "Record class attendance and maintain verified academic information for student portal access."}</p>
         </div>
         <span className="data-source-label"><CalendarCheck2 aria-hidden="true" size={14} /> MongoDB records</span>
       </header>
@@ -478,17 +499,15 @@ export default function AcademicManagementPage() {
         >
           <CalendarCheck2 aria-hidden="true" size={16} /> Attendance
         </button>
-        {canEditAcademics && (
-          <button
-            aria-selected={activeTab === "academics"}
-            className={activeTab === "academics" ? "academic-management-tab academic-management-tab--active" : "academic-management-tab"}
-            onClick={() => setActiveTab("academics")}
-            role="tab"
-            type="button"
-          >
-            <BookOpenCheck aria-hidden="true" size={16} /> Academic records
-          </button>
-        )}
+        <button
+          aria-selected={activeTab === "academics"}
+          className={activeTab === "academics" ? "academic-management-tab academic-management-tab--active" : "academic-management-tab"}
+          onClick={() => setActiveTab("academics")}
+          role="tab"
+          type="button"
+        >
+          <BookOpenCheck aria-hidden="true" size={16} /> Academic records
+        </button>
       </div>
 
       <section aria-label="Student cohort filters" className="academic-management-panel">
@@ -540,6 +559,7 @@ export default function AcademicManagementPage() {
           <section aria-label="Attendance summary" className="academic-management-summary">
             <article><span>Total recorded classes</span><strong>{summary?.totalClasses ?? 0}</strong></article>
             <article><span>Classes attended</span><strong>{summary?.attendedClasses ?? 0}</strong></article>
+            <article><span>Classes absent</span><strong>{summary?.absentClasses ?? 0}</strong></article>
             <article><span>Attendance rate</span><strong>{summary?.percentage == null ? "Not available" : `${summary.percentage.toFixed(1)}%`}</strong></article>
             <article><span>Eligibility</span><strong>{summary?.eligibilityStatus === "eligible" ? "Eligible" : summary?.eligibilityStatus === "shortage" ? "Shortage" : summary?.eligibilityStatus === "unconfigured" ? "Rule not configured" : "No records"}</strong></article>
           </section>
@@ -571,7 +591,7 @@ export default function AcademicManagementPage() {
             )}
           </section>
 
-          <section aria-labelledby="attendance-entry-heading" className="management-panel">
+          {canManageAttendance && <section aria-labelledby="attendance-entry-heading" className="management-panel">
             <div className="panel-heading">
               <div>
                 <div className="eyebrow eyebrow--muted">CLASS SESSION</div>
@@ -667,7 +687,7 @@ export default function AcademicManagementPage() {
                 </button>
               </div>
             </form>
-          </section>
+          </section>}
 
           <section aria-labelledby="attendance-history-heading" className="management-panel">
             <div className="panel-heading">
@@ -703,6 +723,7 @@ export default function AcademicManagementPage() {
                         <td>{record.sessionDate}</td>
                         <td><span className={`academic-status-badge academic-status-badge--${record.status}`}>{record.status}</span></td>
                         <td>
+                          {canManageAttendance ? (
                           <button
                             className="button button--secondary"
                             onClick={() => setEditingAttendance({
@@ -717,6 +738,7 @@ export default function AcademicManagementPage() {
                           >
                             Correct
                           </button>
+                          ) : <span className="table-subtext">View only</span>}
                         </td>
                       </tr>
                     ))}
@@ -759,6 +781,51 @@ export default function AcademicManagementPage() {
             <div className="empty-state">Select a student to view or update their academic records.</div>
           ) : loadingAcademics ? (
             <div className="loading-panel" role="status">Loading the student's official academic records…</div>
+          ) : !canEditAcademics ? (
+            <div className="academic-read-only-records">
+              <p className="academic-data-note">Institutional results are read-only for your role.</p>
+              {academicRecords.length === 0 && semesterResults.length === 0 ? (
+                <div className="empty-state">No academic records are available for this student.</div>
+              ) : (
+                <>
+                  {academicRecords.length > 0 && (
+                    <div className="table-scroll">
+                      <table className="management-table">
+                        <thead><tr><th>Subject</th><th>Semester</th><th>Internal</th><th>Assignment marks</th><th>Assignments</th><th>Practical / lab</th><th>Backlog</th><th>Academic remarks</th><th>Recommendations</th></tr></thead>
+                        <tbody>{academicRecords.map((record) => (
+                          <tr key={record.id}>
+                            <td>{record.subject?.code ?? "—"} · {record.subject?.name ?? "Subject unavailable"}</td>
+                            <td>{record.semester}</td>
+                            <td>{record.internalMarks == null || record.maxMarks == null ? "Not recorded" : `${record.internalMarks} / ${record.maxMarks}`}</td>
+                            <td>{record.assignmentMarks == null || record.assignmentMaxMarks == null ? "Not recorded" : `${record.assignmentMarks} / ${record.assignmentMaxMarks}`}</td>
+                            <td>{record.assignmentsCompleted == null || record.assignmentsTotal == null ? "Not recorded" : `${record.assignmentsCompleted} / ${record.assignmentsTotal}`}</td>
+                            <td>{record.practicalMarks == null || record.practicalMaxMarks == null ? "Not recorded" : `${record.practicalMarks} / ${record.practicalMaxMarks}`}</td>
+                            <td>{record.backlog == null ? "Not recorded" : record.backlog ? "Yes" : "No"}</td>
+                            <td>{record.academicRemarks || "—"}</td><td>{record.improvementRecommendations || "—"}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  )}
+                  {semesterResults.length > 0 && (
+                    <div className="table-scroll">
+                      <table className="management-table">
+                        <thead><tr><th>Academic year</th><th>Semester</th><th>Result</th><th>Percentage</th><th>SGPA</th><th>CGPA</th><th>Remarks</th></tr></thead>
+                        <tbody>{semesterResults.map((result) => (
+                          <tr key={result.id}>
+                            <td>{result.academicYear}</td><td>{result.semester}</td>
+                            <td>{result.result ?? "Not recorded"}</td>
+                            <td>{result.percentage == null ? "Not recorded" : `${result.percentage}%`}</td>
+                            <td>{result.sgpa ?? "Not recorded"}</td><td>{result.cgpa ?? "Not recorded"}</td>
+                            <td>{result.remarks || "—"}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           ) : (
             <form className="academic-editor-form" onSubmit={saveAcademicRecords}>
               <div className="academic-editor-section">
@@ -778,15 +845,21 @@ export default function AcademicManagementPage() {
                           </select>
                         </label>
                         <label>Semester<input max="20" min="1" onChange={(event) => updateRecord(index, "semester", event.target.value)} required type="number" value={record.semester} /></label>
-                        <label>Internal marks<input min="0" onChange={(event) => updateRecord(index, "internalMarks", event.target.value)} step="0.01" type="number" value={record.internalMarks} /></label>
+                        <label>Internal marks<input max={numberField(record.maxMarks) ?? undefined} min="0" onChange={(event) => updateRecord(index, "internalMarks", event.target.value)} step="0.01" type="number" value={record.internalMarks} /></label>
                         <label>Maximum marks<input min="0.01" onChange={(event) => updateRecord(index, "maxMarks", event.target.value)} step="0.01" type="number" value={record.maxMarks} /></label>
+                        <label>Assignment marks<input max={numberField(record.assignmentMaxMarks) ?? undefined} min="0" onChange={(event) => updateRecord(index, "assignmentMarks", event.target.value)} step="0.01" type="number" value={record.assignmentMarks} /></label>
+                        <label>Maximum assignment marks<input min="0.01" onChange={(event) => updateRecord(index, "assignmentMaxMarks", event.target.value)} step="0.01" type="number" value={record.assignmentMaxMarks} /></label>
                         <label>Assignments completed<input min="0" onChange={(event) => updateRecord(index, "assignmentsCompleted", event.target.value)} step="1" type="number" value={record.assignmentsCompleted} /></label>
                         <label>Total assignments<input min="0" onChange={(event) => updateRecord(index, "assignmentsTotal", event.target.value)} step="1" type="number" value={record.assignmentsTotal} /></label>
+                        <label>Practical / lab marks<input max={numberField(record.practicalMaxMarks) ?? undefined} min="0" onChange={(event) => updateRecord(index, "practicalMarks", event.target.value)} step="0.01" type="number" value={record.practicalMarks} /></label>
+                        <label>Maximum practical / lab marks<input min="0.01" onChange={(event) => updateRecord(index, "practicalMaxMarks", event.target.value)} step="0.01" type="number" value={record.practicalMaxMarks} /></label>
                         <label>Backlog status
                           <select onChange={(event) => updateRecord(index, "backlog", event.target.value)} value={record.backlog}>
                             <option value="">Not recorded</option><option value="false">No backlog</option><option value="true">Backlog</option>
                           </select>
                         </label>
+                        <label className="academic-record-editor__wide">Academic remarks<textarea maxLength="1000" onChange={(event) => updateRecord(index, "academicRemarks", event.target.value)} rows="2" value={record.academicRemarks} /></label>
+                        <label className="academic-record-editor__wide">Improvement recommendations<textarea maxLength="1000" onChange={(event) => updateRecord(index, "improvementRecommendations", event.target.value)} rows="2" value={record.improvementRecommendations} /></label>
                         <button
                           aria-label={`Remove subject record ${index + 1}`}
                           className="academic-remove-button"

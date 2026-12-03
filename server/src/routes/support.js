@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import mongoose from "mongoose";
 import AuditLog from "../models/AuditLog.js";
+import AcademicSettings from "../models/AcademicSettings.js";
+import AttendanceRecord from "../models/AttendanceRecord.js";
 import Department from "../models/Department.js";
 import MentorAssignment from "../models/MentorAssignment.js";
 import MentoringSession from "../models/MentoringSession.js";
 import Notification from "../models/Notification.js";
+import Student from "../models/Student.js";
 import StudentRequest, {
   MEETING_MODES,
   MEETING_SESSION_TYPES,
@@ -14,6 +17,7 @@ import StudentRequest, {
   STUDENT_REQUEST_STATUSES,
   STUDENT_SUBMISSION_PRIORITIES,
 } from "../models/StudentRequest.js";
+import SupportRiskAssessment from "../models/SupportRiskAssessment.js";
 import User from "../models/User.js";
 import { createNotification } from "../services/notifications.js";
 import { requireAuth } from "../middleware/auth.js";
@@ -450,6 +454,7 @@ router.use((request, response, next) => {
     /^\/mentoring-sessions(?:\/|$)/.test(request.path) ||
     /^\/student-requests(?:\/|$)/.test(request.path) ||
     request.path === "/support/dashboard" ||
+    request.path === "/mentor/dashboard" ||
     /^\/notifications(?:\/|$)/.test(request.path);
   if (!isSupportPath) return next();
   return requireAuth(request, response, () => {
@@ -1038,6 +1043,7 @@ router.get("/support/dashboard", async (request, response) => {
         requests: requestTrend.map(({ _id, count }) => ({ date: _id, count })),
       },
     });
+
   }
   const scope = await scopedResourceQuery(user);
   if (!scope) return fail(response, 403, "You do not have access to support dashboards.");
@@ -1108,6 +1114,112 @@ router.get("/support/dashboard", async (request, response) => {
     pendingRequests: visibleRequests,
     overdueFollowups: visibleOverdue,
     recentActivity: recentActivity.map(safeNotification),
+  });
+});
+
+router.get("/mentor/dashboard", async (request, response) => {
+  const user = request.authUser;
+  if (user.role !== "Faculty/Mentor") {
+    return fail(response, 403, "Only mentors can access the mentor dashboard.");
+  }
+  if (!user.department) {
+    return fail(response, 403, "A department must be assigned before viewing the mentor dashboard.");
+  }
+
+  const assignments = await MentorAssignment.find({
+    mentor: user._id,
+    department: user.department,
+    active: true,
+  }).select("student studentProfile").lean();
+  const assignedUserIds = [...new Set(assignments.map(({ student }) => safeId(student)).filter(Boolean))];
+  const assignedProfileIds = [...new Set(assignments.map(({ studentProfile }) => safeId(studentProfile)).filter(Boolean))];
+  const assignmentStudentFilter = {
+    department: user.department,
+    $or: [
+      { _id: { $in: assignedProfileIds } },
+      { user: { $in: assignedUserIds } },
+    ],
+  };
+  const students = assignedUserIds.length || assignedProfileIds.length
+    ? await Student.find(assignmentStudentFilter).select("_id user status").populate("user", "status").lean()
+    : [];
+  const studentProfileIds = students.map(({ _id }) => _id);
+  const studentUserIds = students.map(({ user }) => safeId(user)).filter(Boolean);
+  const activeStudentCount = students.filter((student) =>
+    student.status === "active" && student.user?.status === "active").length;
+  const now = new Date();
+
+  const [
+    attendanceRows,
+    riskSupportCount,
+    settings,
+    pendingRequests,
+    upcomingSessions,
+    completedSessions,
+  ] = await Promise.all([
+    studentProfileIds.length
+      ? AttendanceRecord.aggregate([
+          { $match: { student: { $in: studentProfileIds } } },
+          {
+            $group: {
+              _id: "$student",
+              totalClasses: { $sum: 1 },
+              attendedClasses: { $sum: { $cond: ["$attended", 1, 0] } },
+            },
+          },
+        ])
+      : [],
+    studentProfileIds.length
+      ? SupportRiskAssessment.countDocuments({
+          student: { $in: studentProfileIds },
+          category: { $in: ["High Support Need", "Very High Support Need"] },
+        })
+      : 0,
+    AcademicSettings.findOne().sort({ updatedAt: -1 }).select("minimumAttendancePercentage").lean(),
+    studentUserIds.length
+      ? StudentRequest.countDocuments({
+          assignedMentor: user._id,
+          student: { $in: studentUserIds },
+          department: user.department,
+          status: { $in: ["Open", "In Progress", "Awaiting Student Response"] },
+        })
+      : 0,
+    studentUserIds.length
+      ? MentoringSession.countDocuments({
+          mentor: user._id,
+          student: { $in: studentUserIds },
+          department: user.department,
+          sessionDate: { $gte: now },
+          status: "Scheduled",
+        })
+      : 0,
+    studentUserIds.length
+      ? MentoringSession.countDocuments({
+          mentor: user._id,
+          student: { $in: studentUserIds },
+          department: user.department,
+          status: "Completed",
+        })
+      : 0,
+  ]);
+  const minimumAttendancePercentage = settings?.minimumAttendancePercentage ?? null;
+  const lowAttendanceStudents = minimumAttendancePercentage === null
+    ? null
+    : attendanceRows.filter(({ totalClasses, attendedClasses }) =>
+        totalClasses > 0 && (attendedClasses / totalClasses) * 100 < minimumAttendancePercentage,
+      ).length;
+
+  response.json({
+    counts: {
+      totalAssignedStudents: students.length,
+      activeStudents: activeStudentCount,
+      supportNeedStudents: riskSupportCount,
+      lowAttendanceStudents,
+      minimumAttendancePercentage,
+      pendingSupportRequests: pendingRequests,
+      upcomingSessions,
+      completedSessions,
+    },
   });
 });
 

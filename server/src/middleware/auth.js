@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
+import { normalizeRole } from "./rbac.js";
 
 export function getJwtSecret() {
   const secret = process.env.JWT_SECRET;
@@ -75,7 +76,8 @@ export function requireRole(...roles) {
       response.status(401).json({ status: "error", message: "Please sign in to continue." });
       return;
     }
-    if (!roles.includes(request.authUser.role)) {
+    const allowedRoles = roles.map(normalizeRole);
+    if (!allowedRoles.includes(normalizeRole(request.authUser.role))) {
       response.status(403).json({ status: "error", message: "You do not have permission to access this resource." });
       return;
     }

@@ -49,7 +49,7 @@ async function findRoleLoginUser(identifier, role) {
   return User.findOne({ _id: profile.user, role }).select("+passwordHash +tokenVersion");
 }
 
-async function authenticate(request, response, { role, identifier }) {
+async function authenticate(request, response, { role, expectedRole, identifier }) {
   const password =
     typeof request.body?.password === "string" ? request.body.password : "";
   if (typeof identifier !== "string" || identifier.trim().length === 0) {
@@ -79,6 +79,15 @@ async function authenticate(request, response, { role, identifier }) {
     response.status(401).json({ status: "error", message: "Email or password is incorrect." });
     return;
   }
+  if (expectedRole && user.role !== expectedRole) {
+    response.status(403).json({
+      status: "error",
+      message: user.role === "Student"
+        ? "Student accounts must use Student Login."
+        : "The selected role does not match your account. Select the role assigned by your institution.",
+    });
+    return;
+  }
   if (user.status !== "active") {
     response.status(403).json({ status: "error", message: "This account is inactive. Contact your institution administrator." });
     return;
@@ -104,6 +113,20 @@ router.post("/admin-login", loginLimiter, requireCsrf, (request, response) =>
     role: "Admin",
     identifier: typeof request.body?.email === "string" ? request.body.email : "",
   }));
+router.post("/institution-login", loginLimiter, requireCsrf, (request, response) => {
+  const allowedRoles = ["Faculty/Mentor", "HOD", "Principal"];
+  if (!allowedRoles.includes(request.body?.role)) {
+    response.status(400).json({
+      status: "error",
+      message: "Select Mentor, HOD, or Principal to continue.",
+    });
+    return;
+  }
+  return authenticate(request, response, {
+    expectedRole: request.body.role,
+    identifier: typeof request.body?.email === "string" ? request.body.email : "",
+  });
+});
 
 router.get("/me", requireAuth, (request, response) => {
   response.json({ user: request.authUser.toSafeJSON() });

@@ -1,13 +1,19 @@
 import { Router } from "express";
 import mongoose from "mongoose";
+import AcademicRecord from "../models/AcademicRecord.js";
+import AcademicSettings from "../models/AcademicSettings.js";
 import AttendanceRecord from "../models/AttendanceRecord.js";
+import AuditLog from "../models/AuditLog.js";
 import Department from "../models/Department.js";
 import Faculty from "../models/Faculty.js";
 import Feedback from "../models/Feedback.js";
 import MentorAssignment from "../models/MentorAssignment.js";
 import MentoringSession from "../models/MentoringSession.js";
+import SemesterResult from "../models/SemesterResult.js";
 import Student from "../models/Student.js";
+import StudentAcademicSummary from "../models/StudentAcademicSummary.js";
 import StudentRequest from "../models/StudentRequest.js";
+import Subject from "../models/Subject.js";
 import SupportRiskAssessment from "../models/SupportRiskAssessment.js";
 import User from "../models/User.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
@@ -534,6 +540,567 @@ function dashboardCsv(dashboard) {
   return rows.map((row) => row.map(toCsvCell).join(",")).join("\r\n");
 }
 
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function validateHodMonitoringQuery(query) {
+  const allowed = new Set([
+    "from", "to", "departmentId", "search", "academicYear", "section", "mentorId",
+    "supportStatus", "page", "pageSize", "sortBy", "sortOrder",
+  ]);
+  const unsupported = Object.keys(query).find((field) => !allowed.has(field));
+  if (unsupported) return { error: `Unsupported department monitoring filter: ${unsupported}.` };
+  if (query.search !== undefined &&
+    (typeof query.search !== "string" || query.search.length > 100)) {
+    return { error: "search must be 100 characters or fewer." };
+  }
+  if (query.academicYear !== undefined &&
+    (!/^\d+$/.test(query.academicYear) ||
+      Number(query.academicYear) < 1 ||
+      Number(query.academicYear) > 10)) {
+    return { error: "academicYear must be an integer from 1 to 10." };
+  }
+  if (query.section !== undefined &&
+    (typeof query.section !== "string" || !query.section.trim() || query.section.length > 40)) {
+    return { error: "section must contain 1 to 40 characters." };
+  }
+  if (query.mentorId !== undefined && !mongoose.isValidObjectId(query.mentorId)) {
+    return { error: "mentorId must be a valid ID." };
+  }
+  const supportStatuses = new Set([
+    "requiring_support", "low", "moderate", "high", "very_high", "insufficient", "not_assessed",
+  ]);
+  if (query.supportStatus !== undefined && !supportStatuses.has(query.supportStatus)) {
+    return { error: "supportStatus is not supported." };
+  }
+  const page = query.page === undefined ? 1 : Number(query.page);
+  const pageSize = query.pageSize === undefined ? 20 : Number(query.pageSize);
+  if (!Number.isInteger(page) || page < 1 || page > 100000) {
+    return { error: "page must be a positive integer." };
+  }
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+    return { error: "pageSize must be an integer between 1 and 100." };
+  }
+  const sortBy = query.sortBy ?? "fullName";
+  if (!["fullName", "studentId", "academicYear", "section"].includes(sortBy)) {
+    return { error: "sortBy must be fullName, studentId, academicYear, or section." };
+  }
+  const sortOrder = query.sortOrder ?? "asc";
+  if (!["asc", "desc"].includes(sortOrder)) {
+    return { error: "sortOrder must be asc or desc." };
+  }
+  return {
+    page,
+    pageSize,
+    sortBy,
+    sortOrder,
+    ...(query.search !== undefined ? { search: query.search.trim() } : {}),
+    ...(query.academicYear !== undefined ? { academicYear: Number(query.academicYear) } : {}),
+    ...(query.section !== undefined ? { section: query.section.trim() } : {}),
+    ...(query.mentorId !== undefined ? { mentorId: query.mentorId } : {}),
+    ...(query.supportStatus !== undefined ? { supportStatus: query.supportStatus } : {}),
+  };
+}
+
+function roundedAverage(values) {
+  const usable = values.filter((value) => typeof value === "number" && Number.isFinite(value));
+  return usable.length
+    ? Math.round((usable.reduce((total, value) => total + value, 0) / usable.length) * 100) / 100
+    : null;
+}
+
+function attendancePercentage(attended, conducted) {
+  return conducted > 0 ? Math.round((attended / conducted) * 10000) / 100 : null;
+}
+
+export async function collectHodMonitoring(department, filters, query) {
+  const departmentId = department._id;
+  const activeProfileFilter = { department: departmentId, status: "active" };
+  const profiles = await Student.find(activeProfileFilter)
+    .select("_id user studentId fullName institutionalEmail academicYear semester section enrollmentStatus")
+    .lean();
+  const profileIds = profiles.map((student) => student._id);
+  const userIds = profiles.map((student) => student.user);
+  const profileById = new Map(profiles.map((student) => [idOf(student._id), student]));
+  const settingsRequest = AcademicSettings.findOne()
+    .sort({ updatedAt: -1 })
+    .select("minimumAttendancePercentage")
+    .lean();
+  const [accounts, faculties, assignments, riskRows, academicSummaries, academicRecords, semesterResults,
+    attendanceRows, subjectAttendanceRows, sessionRows, mentorSessionRows, requestRows, mentorRequestRows,
+    yearStrengthRows] = await Promise.all([
+    userIds.length
+      ? User.find({ _id: { $in: userIds }, role: "Student" }).select("_id status").lean()
+      : [],
+    Faculty.find({ department: departmentId, status: "active" })
+      .select("_id user facultyId designation assignedMenteeCount maxMenteeCapacity")
+      .lean(),
+    MentorAssignment.find({ department: departmentId, active: true })
+      .select("mentor student studentProfile facultyProfile")
+      .lean(),
+    profileIds.length
+      ? SupportRiskAssessment.find({ student: { $in: profileIds } })
+        .select("student category status score calculatedAt")
+        .sort({ calculatedAt: 1, updatedAt: 1 })
+        .lean()
+      : [],
+    profileIds.length
+      ? StudentAcademicSummary.find({ student: { $in: profileIds } })
+        .select("student backlogCount")
+        .lean()
+      : [],
+    profileIds.length
+      ? AcademicRecord.find({ student: { $in: profileIds } })
+        .select("student subject semester internalMarks maxMarks backlog assignmentsCompleted assignmentsTotal")
+        .lean()
+      : [],
+    profileIds.length
+      ? SemesterResult.find({ student: { $in: profileIds } })
+        .select("student academicYear semester percentage sgpa cgpa result")
+        .sort({ academicYear: -1, semester: -1, updatedAt: -1 })
+        .lean()
+      : [],
+    profileIds.length
+      ? AttendanceRecord.aggregate([
+          { $match: { student: { $in: profileIds }, ...dateMatch("sessionDate", filters) } },
+          {
+            $group: {
+              _id: "$student",
+              conducted: { $sum: 1 },
+              attended: { $sum: { $cond: ["$attended", 1, 0] } },
+            },
+          },
+        ])
+      : [],
+    profileIds.length
+      ? AttendanceRecord.aggregate([
+          { $match: { student: { $in: profileIds }, ...dateMatch("sessionDate", filters) } },
+          {
+            $group: {
+              _id: "$subject",
+              conducted: { $sum: 1 },
+              attended: { $sum: { $cond: ["$attended", 1, 0] } },
+            },
+          },
+        ])
+      : [],
+    MentoringSession.aggregate([
+      { $match: { department: departmentId, ...dateMatch("sessionDate", filters) } },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    MentoringSession.aggregate([
+      { $match: { department: departmentId, ...dateMatch("sessionDate", filters) } },
+      {
+        $group: {
+          _id: { mentor: "$mentor", status: "$status" },
+          count: { $sum: 1 },
+          lastActivityAt: { $max: "$sessionDate" },
+        },
+      },
+    ]),
+    StudentRequest.aggregate([
+      { $match: { department: departmentId, ...dateMatch("createdAt", filters) } },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    StudentRequest.aggregate([
+      {
+        $match: {
+          department: departmentId,
+          status: { $in: ["Open", "In Progress", "Awaiting Student Response"] },
+        },
+      },
+      { $group: { _id: { mentor: "$assignedMentor", status: "$status" }, count: { $sum: 1 } } },
+    ]),
+    Student.aggregate([
+      { $match: activeProfileFilter },
+      { $group: { _id: "$academicYear", students: { $sum: 1 } } },
+      { $sort: { _id: 1 } },
+    ]),
+  ]);
+  const settings = await settingsRequest;
+  const thresholdPercentage = settings?.minimumAttendancePercentage ?? null;
+  const accountsById = new Map(accounts.map((account) => [idOf(account._id), account]));
+  const assignmentsByStudent = new Map();
+  const profileIdByUserId = new Map(profiles.map((student) => [
+    idOf(student.user),
+    idOf(student._id),
+  ]));
+  const assignmentCountsByMentor = new Map();
+  for (const assignment of assignments) {
+    assignmentsByStudent.set(idOf(assignment.student), assignment);
+    const mentorId = idOf(assignment.mentor);
+    assignmentCountsByMentor.set(mentorId, (assignmentCountsByMentor.get(mentorId) ?? 0) + 1);
+  }
+  const mentorIds = faculties.map((faculty) => faculty.user);
+  const mentorUsers = mentorIds.length
+    ? await User.find({ _id: { $in: mentorIds }, role: "Faculty/Mentor" })
+      .select("_id name email status")
+      .lean()
+    : [];
+  const mentorById = new Map(mentorUsers.map((mentor) => [idOf(mentor._id), mentor]));
+  const facultyByUserId = new Map(faculties.map((faculty) => [idOf(faculty.user), faculty]));
+  const attendanceByStudent = new Map(attendanceRows.map((row) => [
+    idOf(row._id),
+    { conducted: row.conducted, attended: row.attended },
+  ]));
+  const riskByStudent = new Map();
+  for (const risk of riskRows) riskByStudent.set(idOf(risk.student), risk);
+  const latestRiskRows = [...riskByStudent.values()];
+  const backlogSummaryByStudent = new Map(academicSummaries.map((item) => [
+    idOf(item.student),
+    item.backlogCount,
+  ]));
+  const backlogRecordsByStudent = new Map();
+  for (const record of academicRecords) {
+    if (record.backlog !== true) continue;
+    const key = idOf(record.student);
+    backlogRecordsByStudent.set(key, (backlogRecordsByStudent.get(key) ?? 0) + 1);
+  }
+  const latestResultByStudent = new Map();
+  for (const result of semesterResults) {
+    const key = idOf(result.student);
+    if (!latestResultByStudent.has(key)) latestResultByStudent.set(key, result);
+  }
+  const pendingRequestsByMentor = new Map();
+  for (const row of mentorRequestRows) {
+    const mentorId = idOf(row._id.mentor);
+    const current = pendingRequestsByMentor.get(mentorId) ?? 0;
+    pendingRequestsByMentor.set(mentorId, current + row.count);
+  }
+  const sessionsByMentor = new Map();
+  for (const row of mentorSessionRows) {
+    const mentorId = idOf(row._id.mentor);
+    const current = sessionsByMentor.get(mentorId) ?? {
+      completed: 0,
+      pending: 0,
+      total: 0,
+      lastActivityAt: null,
+    };
+    current.total += row.count;
+    if (row._id.status === "Completed") current.completed += row.count;
+    if (["Scheduled", "In Progress"].includes(row._id.status)) current.pending += row.count;
+    if (row.lastActivityAt && (!current.lastActivityAt || row.lastActivityAt > current.lastActivityAt)) {
+      current.lastActivityAt = row.lastActivityAt;
+    }
+    sessionsByMentor.set(mentorId, current);
+  }
+  const riskCategoryCounts = new Map();
+  let studentsRequiringSupport = 0;
+  for (const risk of latestRiskRows) {
+    const category = risk.status === "available" ? risk.category : "Insufficient Data";
+    riskCategoryCounts.set(category, (riskCategoryCounts.get(category) ?? 0) + 1);
+    if (risk.status === "available" &&
+      ["High Support Need", "Very High Support Need"].includes(risk.category)) {
+      studentsRequiringSupport += 1;
+    }
+  }
+
+  const attendanceTotals = attendanceRows.reduce((total, row) => ({
+    conducted: total.conducted + row.conducted,
+    attended: total.attended + row.attended,
+  }), { conducted: 0, attended: 0 });
+  const attendanceShortages = [...attendanceByStudent.values()].filter((row) =>
+    row.conducted > 0 &&
+    thresholdPercentage != null &&
+    attendancePercentage(row.attended, row.conducted) < thresholdPercentage,
+  ).length;
+  const latestResultValues = [...latestResultByStudent.values()];
+  const academicAverage = roundedAverage(latestResultValues.map((result) => result.percentage));
+  const pendingByStatus = new Map(requestRows.map((row) => [row._id, row.count]));
+  const sessionByStatus = new Map(sessionRows.map((row) => [row._id, row.count]));
+  const subjectIds = subjectAttendanceRows.map((row) => row._id);
+  const subjectRows = subjectIds.length
+    ? await Subject.find({ _id: { $in: subjectIds } }).select("_id code name").lean()
+    : [];
+  const subjectById = new Map(subjectRows.map((subject) => [idOf(subject._id), subject]));
+  const sectionStats = new Map();
+  for (const row of attendanceRows) {
+    const student = profileById.get(idOf(row._id));
+    if (!student) continue;
+    const key = `${student.academicYear}:${student.section}`;
+    const current = sectionStats.get(key) ?? {
+      academicYear: student.academicYear,
+      section: student.section,
+      conducted: 0,
+      attended: 0,
+    };
+    current.conducted += row.conducted;
+    current.attended += row.attended;
+    sectionStats.set(key, current);
+  }
+  const academicTrendMap = new Map();
+  for (const result of semesterResults) {
+    const key = `${result.academicYear}:${result.semester}`;
+    const current = academicTrendMap.get(key) ?? {
+      academicYear: result.academicYear,
+      semester: result.semester,
+      percentages: [],
+      sgpas: [],
+    };
+    if (typeof result.percentage === "number") current.percentages.push(result.percentage);
+    if (typeof result.sgpa === "number") current.sgpas.push(result.sgpa);
+    academicTrendMap.set(key, current);
+  }
+  const backlogByYear = new Map();
+  for (const student of profiles) {
+    const studentId = idOf(student._id);
+    const count = backlogSummaryByStudent.has(studentId)
+      ? backlogSummaryByStudent.get(studentId)
+      : backlogRecordsByStudent.get(studentId) ?? 0;
+    if (!count) continue;
+    backlogByYear.set(student.academicYear, (backlogByYear.get(student.academicYear) ?? 0) + 1);
+  }
+
+  const mentorWorkload = faculties
+    .filter((faculty) => mentorById.get(idOf(faculty.user))?.status !== "inactive")
+    .map((faculty) => {
+      const mentorId = idOf(faculty.user);
+      const mentor = mentorById.get(mentorId);
+      const activity = sessionsByMentor.get(mentorId) ?? {};
+      return {
+        mentorId,
+        facultyProfileId: idOf(faculty._id),
+        mentorName: mentor?.name ?? "Faculty mentor",
+        email: mentor?.email ?? null,
+        facultyId: faculty.facultyId,
+        designation: faculty.designation,
+        activeMentees: assignmentCountsByMentor.get(mentorId) ?? 0,
+        maximumMentees: faculty.maxMenteeCapacity,
+        completedSessions: activity.completed ?? 0,
+        pendingSessions: activity.pending ?? 0,
+        totalSessions: activity.total ?? 0,
+        pendingRequests: pendingRequestsByMentor.get(mentorId) ?? 0,
+        lastActivityAt: activity.lastActivityAt ?? null,
+      };
+    })
+    .sort((left, right) => left.mentorName.localeCompare(right.mentorName));
+
+  const studentFilter = { ...activeProfileFilter };
+  if (query.academicYear !== undefined) studentFilter.academicYear = Number(query.academicYear);
+  if (query.section !== undefined) studentFilter.section = query.section.trim();
+  if (query.search?.trim()) {
+    const search = new RegExp(escapeRegex(query.search.trim()), "i");
+    studentFilter.$or = [
+      { fullName: search },
+      { studentId: search },
+      { institutionalEmail: search },
+    ];
+  }
+  if (query.mentorId !== undefined) {
+    const assignedStudentIds = assignments
+      .filter((assignment) => idOf(assignment.mentor) === query.mentorId)
+      .map((assignment) =>
+        idOf(assignment.studentProfile) ?? profileIdByUserId.get(idOf(assignment.student)))
+      .filter(Boolean);
+    studentFilter._id = { $in: assignedStudentIds };
+  }
+  if (query.supportStatus !== undefined) {
+    const categoryByFilter = {
+      low: "Low Support Need",
+      moderate: "Moderate Support Need",
+      high: "High Support Need",
+      very_high: "Very High Support Need",
+    };
+    const matchingRisks = latestRiskRows.filter((risk) => {
+      if (query.supportStatus === "requiring_support") {
+        return risk.status === "available" &&
+          ["High Support Need", "Very High Support Need"].includes(risk.category);
+      }
+      if (query.supportStatus === "insufficient") return risk.status === "insufficient";
+      if (query.supportStatus === "not_assessed") return false;
+      return risk.status === "available" && risk.category === categoryByFilter[query.supportStatus];
+    }).map((risk) => idOf(risk.student));
+    const matchingSet = new Set(matchingRisks);
+    if (query.supportStatus === "not_assessed") {
+      const notAssessedIds = profiles
+        .filter((student) => !riskByStudent.has(idOf(student._id)))
+        .map((student) => idOf(student._id));
+      const allowedIds = studentFilter._id?.$in
+        ? new Set(studentFilter._id.$in.map(idOf))
+        : null;
+      studentFilter._id = {
+        $in: allowedIds ? notAssessedIds.filter((studentId) => allowedIds.has(studentId)) : notAssessedIds,
+      };
+    } else {
+      const allowedIds = studentFilter._id?.$in
+        ? new Set(studentFilter._id.$in.map(idOf))
+        : null;
+      studentFilter._id = {
+        $in: allowedIds ? [...matchingSet].filter((studentId) => allowedIds.has(studentId)) : matchingRisks,
+      };
+    }
+  }
+  const sortField = query.sortBy;
+  const sortDirection = query.sortOrder === "desc" ? -1 : 1;
+  const pageFilter = { ...studentFilter };
+  const [pageStudents, filteredTotal] = await Promise.all([
+    Student.find(pageFilter)
+      .select("_id user studentId fullName institutionalEmail academicYear semester section enrollmentStatus")
+      .sort({ [sortField]: sortDirection, _id: 1 })
+      .skip((query.page - 1) * query.pageSize)
+      .limit(query.pageSize)
+      .lean(),
+    Student.countDocuments(pageFilter),
+  ]);
+  const studentRows = pageStudents.map((student) => {
+    const key = idOf(student._id);
+    const attendance = attendanceByStudent.get(key) ?? { conducted: 0, attended: 0 };
+    const risk = riskByStudent.get(key);
+    const result = latestResultByStudent.get(key);
+    const assignment = assignmentsByStudent.get(idOf(student.user));
+    const mentor = assignment ? mentorById.get(idOf(assignment.mentor)) : null;
+    const backlogCount = backlogSummaryByStudent.has(key)
+      ? backlogSummaryByStudent.get(key)
+      : academicRecords.length && academicRecords.filter((row) => idOf(row.student) === key)
+        .every((row) => typeof row.backlog === "boolean")
+        ? backlogRecordsByStudent.get(key) ?? 0
+        : null;
+    const supportStatus = !risk
+      ? "Not assessed"
+      : risk.status !== "available"
+        ? "Insufficient data"
+        : risk.category;
+    return {
+      id: key,
+      name: student.fullName,
+      studentId: student.studentId,
+      institutionalEmail: student.institutionalEmail,
+      academicYear: student.academicYear,
+      semester: student.semester,
+      section: student.section,
+      enrollmentStatus: student.enrollmentStatus,
+      accountStatus: accountsById.get(idOf(student.user))?.status ?? "unknown",
+      assignedMentor: mentor ? {
+        name: mentor.name,
+        email: mentor.email,
+        facultyId: facultyByUserId.get(idOf(mentor._id))?.facultyId ?? null,
+      } : null,
+      attendance: {
+        conducted: attendance.conducted,
+        attended: attendance.attended,
+        absent: attendance.conducted - attendance.attended,
+        percentage: attendancePercentage(attendance.attended, attendance.conducted),
+        thresholdPercentage,
+        eligibilityStatus: attendance.conducted === 0
+          ? "no_records"
+          : thresholdPercentage == null
+            ? "unconfigured"
+            : attendancePercentage(attendance.attended, attendance.conducted) < thresholdPercentage
+              ? "shortage"
+              : "eligible",
+      },
+      academicPerformance: result ? {
+        percentage: result.percentage ?? null,
+        sgpa: result.sgpa ?? null,
+        cgpa: result.cgpa ?? null,
+        academicYear: result.academicYear,
+        semester: result.semester,
+      } : null,
+      backlogCount,
+      supportStatus,
+      supportScore: risk?.score ?? null,
+    };
+  });
+
+  const pendingRequestStatuses = ["Open", "In Progress", "Awaiting Student Response"];
+  const openRequests = pendingRequestStatuses.reduce(
+    (total, status) => total + (pendingByStatus.get(status) ?? 0),
+    0,
+  );
+  const completedSessions = sessionByStatus.get("Completed") ?? 0;
+  const departmentOverview = {
+    departmentId: idOf(departmentId),
+    departmentName: department.name,
+    departmentCode: department.code,
+    totalStudents: profiles.length,
+    totalFaculty: faculties.length,
+    activeStudentAccounts: profiles.filter((student) =>
+      accountsById.get(idOf(student.user))?.status === "active").length,
+    averageAttendancePercentage: attendancePercentage(attendanceTotals.attended, attendanceTotals.conducted),
+    attendanceShortageStudents: attendanceShortages,
+    attendanceThresholdPercentage: thresholdPercentage,
+    averageAcademicPerformance: academicAverage,
+    studentsWithBacklogs: [...backlogSummaryByStudent.values()].filter((count) => count > 0).length +
+      profiles.filter((student) => !backlogSummaryByStudent.has(idOf(student._id)) &&
+        (backlogRecordsByStudent.get(idOf(student._id)) ?? 0) > 0).length,
+    studentsRequiringAcademicSupport: studentsRequiringSupport,
+    pendingSupportRequests: openRequests,
+    completedMentoringSessions: completedSessions,
+    totalMentoringSessions: [...sessionByStatus.values()].reduce((total, count) => total + count, 0),
+    pendingMentoringSessions: (sessionByStatus.get("Scheduled") ?? 0) +
+      (sessionByStatus.get("In Progress") ?? 0),
+    riskAssessmentStatuses: Object.fromEntries(riskCategoryCounts),
+    requestStatuses: Object.fromEntries(pendingByStatus),
+  };
+  const yearWiseStrength = yearStrengthRows.map((row) => ({
+    academicYear: row._id,
+    students: row.students,
+  }));
+  const sectionAttendance = [...sectionStats.values()].map((row) => ({
+    ...row,
+    percentage: attendancePercentage(row.attended, row.conducted),
+  })).sort((left, right) => left.academicYear - right.academicYear || left.section.localeCompare(right.section));
+  const subjectAttendance = subjectAttendanceRows.map((row) => ({
+    subjectId: idOf(row._id),
+    code: subjectById.get(idOf(row._id))?.code ?? "Subject",
+    name: subjectById.get(idOf(row._id))?.name ?? "Subject unavailable",
+    conducted: row.conducted,
+    attended: row.attended,
+    absent: row.conducted - row.attended,
+    percentage: attendancePercentage(row.attended, row.conducted),
+  })).sort((left, right) => left.code.localeCompare(right.code));
+  const academicPerformanceTrends = [...academicTrendMap.values()]
+    .map((row) => ({
+      academicYear: row.academicYear,
+      semester: row.semester,
+      averagePercentage: roundedAverage(row.percentages),
+      averageSgpa: roundedAverage(row.sgpas),
+      label: `Year ${row.academicYear} · Semester ${row.semester}`,
+    }))
+    .sort((left, right) => left.academicYear - right.academicYear || left.semester - right.semester);
+  const backlogStatistics = yearWiseStrength.map((row) => ({
+    academicYear: row.academicYear,
+    studentsWithBacklogs: backlogByYear.get(row.academicYear) ?? 0,
+  }));
+
+  return {
+    department: departmentOverview,
+    mentors: mentorWorkload,
+    students: studentRows,
+    pagination: {
+      page: query.page,
+      pageSize: query.pageSize,
+      total: filteredTotal,
+      totalPages: Math.ceil(filteredTotal / query.pageSize),
+    },
+    filters: {
+      academicYears: [...new Set(profiles.map((student) => student.academicYear))].sort((a, b) => a - b),
+      sections: [...new Set(profiles.map((student) => student.section))].filter(Boolean).sort(),
+      mentors: mentorWorkload.map(({ mentorId, mentorName, facultyId }) => ({ mentorId, mentorName, facultyId })),
+      supportStatuses: [
+        "requiring_support", "low", "moderate", "high", "very_high", "insufficient", "not_assessed",
+      ],
+    },
+    reports: {
+      yearWiseStrength,
+      sectionAttendance,
+      subjectAttendance,
+      academicPerformanceTrends,
+      backlogStatistics,
+      mentorActivity: mentorWorkload,
+      studentSupport: {
+        riskCategories: [...riskCategoryCounts].map(([category, students]) => ({ category, students })),
+        requestsByStatus: [...pendingByStatus].map(([status, count]) => ({ status, count })),
+      },
+    },
+    dateRange: {
+      from: filters.fromDate,
+      to: new Date(filters.toExclusive.getTime() - DAY_MS).toISOString().slice(0, 10),
+    },
+  };
+}
+
 router.get(
   "/dashboard/hod",
   requireAuth,
@@ -549,6 +1116,22 @@ router.get(
 );
 
 router.get(
+  "/dashboard/hod/monitoring",
+  requireAuth,
+  requireRole("HOD"),
+  async (request, response) => {
+    const filters = parseDashboardFilters(request.query);
+    if (filters.error) return fail(response, 400, filters.error);
+    const monitoringQuery = validateHodMonitoringQuery(request.query);
+    if (monitoringQuery.error) return fail(response, 400, monitoringQuery.error);
+    const departments = await getAuthorizedDepartments(request, response);
+    if (!departments) return;
+    const monitoring = await collectHodMonitoring(departments[0], filters, monitoringQuery);
+    response.json({ role: "HOD", ...monitoring });
+  },
+);
+
+router.get(
   "/dashboard/hod/report",
   requireAuth,
   requireRole("HOD"),
@@ -558,6 +1141,13 @@ router.get(
     const departments = await getAuthorizedDepartments(request, response);
     if (!departments) return;
     const dashboard = await collectLeadershipDashboard(departments, filters);
+    await AuditLog.create({
+      actor: request.authUser._id,
+      action: "dashboard.hod.report.export",
+      entityType: "Department",
+      entityId: idOf(departments[0]._id),
+      summary: `Exported the department report for ${filters.fromDate} through ${new Date(filters.toExclusive.getTime() - DAY_MS).toISOString().slice(0, 10)}.`,
+    });
     response.type("text/csv").attachment(`department-report-${filters.fromDate}-to-${new Date(filters.toExclusive.getTime() - DAY_MS).toISOString().slice(0, 10)}.csv`);
     response.send(dashboardCsv(dashboard));
   },

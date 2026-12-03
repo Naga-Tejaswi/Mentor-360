@@ -64,5 +64,6 @@ mentorAssignmentSchema.index(
   { unique: true, partialFilterExpression: { active: true } },
 );
 mentorAssignmentSchema.index({ facultyProfile: 1, active: 1 });
+mentorAssignmentSchema.index({ mentor: 1, department: 1, active: 1, student: 1 });
 
 export default mongoose.model("MentorAssignment", mentorAssignmentSchema);

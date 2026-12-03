@@ -4137,6 +4137,49 @@ a:focus-visible {
   padding: 0 18px 17px;
 }
 
+.leadership-student-filters {
+  align-items: end;
+}
+
+.leadership-search {
+  flex: 1 1 250px;
+}
+
+.leadership-search > div {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  padding: 0 9px;
+}
+
+.leadership-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  padding: 7px 0;
+}
+
+.leadership-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.leadership-pagination > div {
+  display: flex;
+  gap: 8px;
+}
+
 .notification-wrap {
   position: relative;
 }
@@ -5137,6 +5180,81 @@ a:focus-visible {
   text-align: center;
 }
 
+.institutional-role-selector {
+  min-width: 0;
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.institutional-role-selector legend {
+  margin-bottom: 9px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.institutional-role-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.institutional-role-card {
+  display: grid;
+  min-width: 0;
+  min-height: 112px;
+  grid-template-columns: 15px 20px minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  gap: 6px 5px;
+  padding: 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.institutional-role-card:hover,
+.institutional-role-card.is-selected {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+}
+
+.institutional-role-card.is-selected {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 15%, transparent);
+}
+
+.institutional-role-card input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.institutional-role-card input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.institutional-role-icon {
+  color: var(--primary);
+}
+
+.institutional-role-name {
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.institutional-role-description {
+  grid-column: 2 / -1;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
 .login-page--portal .login-form {
   gap: 10px;
   margin-top: 24px;
@@ -5893,7 +6011,7 @@ a:focus-visible {
 }
 
 .academic-results-table {
-  min-width: 850px;
+  min-width: 980px;
 }
 
 .academic-history-table {
@@ -5941,6 +6059,40 @@ a:focus-visible {
 .academic-results-table td:first-child span {
   color: var(--text-secondary);
   font-size: 9px;
+}
+
+.academic-results-table td:nth-child(4) span {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 9px;
+}
+
+.academic-guidance-list {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.academic-guidance-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  padding: 11px 13px;
+}
+
+.academic-guidance-item h3 {
+  margin: 0 0 7px;
+  color: var(--text);
+  font-size: 10px;
+}
+
+.academic-guidance-item p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.55;
+  white-space: pre-wrap;
 }
 
 .academic-empty-state {
@@ -6216,7 +6368,7 @@ a:focus-visible {
 
 .academic-management-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -6429,6 +6581,16 @@ a:focus-visible {
 
 .academic-record-editor textarea {
   resize: vertical;
+}
+
+.academic-record-editor__wide {
+  grid-column: 1 / -1;
+}
+
+.academic-read-only-records {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
 }
 
 .academic-result-editor {
@@ -9159,5 +9321,292 @@ a:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .support-request-skeleton {
     animation: none;
+  }
+}
+
+.mentor-dashboard-page {
+  display: grid;
+  gap: 18px;
+}
+
+.mentor-dashboard-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+}
+
+.mentor-dashboard-metrics .admin-metric-card {
+  min-width: 0;
+}
+
+.mentor-student-panel {
+  min-width: 0;
+}
+
+.mentor-student-heading {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.mentor-student-heading p {
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.mentor-student-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mentor-student-toolbar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 9px;
+  border-bottom: 1px solid var(--border);
+  padding: 12px 14px;
+}
+
+.mentor-student-toolbar > label:not(.mentor-search) {
+  display: grid;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.mentor-student-toolbar select,
+.mentor-search input {
+  min-height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 9px;
+  font: inherit;
+  font-size: 10px;
+}
+
+.mentor-student-toolbar select:focus,
+.mentor-search input:focus {
+  border-color: var(--primary);
+  outline: 2px solid var(--primary-soft);
+  outline-offset: 1px;
+}
+
+.mentor-search {
+  display: flex;
+  min-width: min(100%, 260px);
+  min-height: 34px;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-muted);
+}
+
+.mentor-search input {
+  width: 100%;
+}
+
+.mentor-student-toolbar > .table-icon-button {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+}
+
+.mentor-student-table {
+  min-width: 1120px;
+}
+
+.mentor-student-table td:first-child {
+  min-width: 210px;
+}
+
+.mentor-student-table td:nth-child(2) {
+  min-width: 140px;
+}
+
+.mentor-student-table .table-actions {
+  gap: 3px;
+}
+
+.mentor-student-dialog {
+  width: min(680px, 100%);
+  max-height: min(90vh, 850px);
+  overflow: auto;
+}
+
+.mentor-student-dialog .form-help {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+@media (max-width: 700px) {
+  .mentor-dashboard-page {
+    gap: 13px;
+  }
+
+  .mentor-dashboard-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mentor-student-actions {
+    width: 100%;
+  }
+
+  .mentor-student-actions > .button,
+  .mentor-student-actions > .primary-button {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .mentor-student-toolbar {
+    align-items: stretch;
+  }
+
+  .mentor-search {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .mentor-student-toolbar > label:not(.mentor-search) {
+    flex: 1 1 105px;
+  }
+
+  .mentor-student-toolbar > label select {
+    width: 100%;
+  }
+}
+
+.student-profile-section-heading {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+}
+
+.student-profile-section-heading h2 {
+  margin: 3px 0 0;
+  font-size: 15px;
+}
+
+.student-profile-section-heading > .button {
+  flex: 0 0 auto;
+}
+
+.student-profile-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.student-profile-detail-section {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 14px;
+}
+
+.student-profile-detail-section h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 11px;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.student-profile-detail-section h3 span {
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.student-profile-detail-section dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 14px;
+  margin: 0;
+}
+
+.student-profile-detail-section dl > div {
+  min-width: 0;
+}
+
+.student-profile-detail-section dt {
+  margin-bottom: 3px;
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.student-profile-detail-section dd {
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: var(--text);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.student-profile-detail-wide {
+  grid-column: 1 / -1;
+}
+
+.student-profile-inline-empty {
+  min-height: 110px;
+  padding: 12px;
+}
+
+.student-profile-academic-panel {
+  overflow: hidden;
+}
+
+.student-profile-academic-summary {
+  display: grid;
+  gap: 12px;
+}
+
+.student-profile-backlog {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.student-profile-backlog strong {
+  color: var(--text);
+}
+
+.student-profile-edit-dialog {
+  width: min(760px, 100%);
+  max-height: min(90vh, 900px);
+  overflow: auto;
+}
+
+.student-profile-edit-dialog > .form-help {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.student-profile-edit-dialog input[readonly] {
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+@media (max-width: 700px) {
+  .student-profile-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .student-profile-detail-section dl {
+    gap: 10px;
+  }
+
+  .student-profile-section-heading > .button {
+    width: 100%;
+    justify-content: center;
   }
 }

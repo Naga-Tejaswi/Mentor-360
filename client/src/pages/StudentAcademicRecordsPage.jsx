@@ -212,8 +212,8 @@ export default function StudentAcademicRecordsPage() {
                   <th scope="col">Subject</th>
                   <th scope="col">Credits</th>
                   <th scope="col">Internal assessment</th>
-                  <th scope="col">External exam</th>
-                  <th scope="col">Total marks</th>
+                  <th scope="col">Assignment marks / completion</th>
+                  <th scope="col">Practical / lab</th>
                   <th scope="col">Grade / points</th>
                   <th scope="col">Official record</th>
                 </tr>
@@ -227,8 +227,15 @@ export default function StudentAcademicRecordsPage() {
                     </td>
                     <td>Not configured</td>
                     <td>{displayMark(record.internalMarks, record.maxMarks)}</td>
-                    <td>Not recorded</td>
-                    <td>Not recorded</td>
+                    <td>
+                      <strong>{displayMark(record.assignmentMarks, record.assignmentMaxMarks)}</strong>
+                      <span>
+                        {record.assignmentsCompleted == null || record.assignmentsTotal == null
+                          ? "Completion not recorded"
+                          : `${record.assignmentsCompleted} of ${record.assignmentsTotal} completed`}
+                      </span>
+                    </td>
+                    <td>{displayMark(record.practicalMarks, record.practicalMaxMarks)}</td>
                     <td>Not configured</td>
                     <td>
                       {record.backlog == null
@@ -241,6 +248,17 @@ export default function StudentAcademicRecordsPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {selectedRecords.some((record) => record.academicRemarks || record.improvementRecommendations) && (
+          <div aria-label="Academic guidance" className="academic-guidance-list">
+            {selectedRecords.filter((record) => record.academicRemarks || record.improvementRecommendations).map((record) => (
+              <article className="academic-guidance-item" key={`${record.id}-guidance`}>
+                <h3>{record.subject?.code ?? record.subject?.name ?? "Subject"} · Semester {record.semester}</h3>
+                {record.academicRemarks && <p><strong>Academic remarks:</strong> {record.academicRemarks}</p>}
+                {record.improvementRecommendations && <p><strong>Improvement recommendations:</strong> {record.improvementRecommendations}</p>}
+              </article>
+            ))}
           </div>
         )}
       </section>
