@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   GraduationCap,
   LayoutDashboard,
+  Megaphone,
   Menu,
   MessageSquareText,
   Moon,
@@ -54,6 +55,7 @@ function Sidebar({ isOpen, onNavigate, user }) {
           { label: "My requests", path: "/student/requests", icon: MessageSquareText },
           { label: "Feedback", path: "/student/feedback", icon: MessageSquareText },
           { label: "Notifications", path: "/student/notifications", icon: Bell },
+          { label: "Department announcements", path: "/announcements", icon: Megaphone },
         ]
     : user?.role === "HOD"
       ? [
@@ -62,6 +64,7 @@ function Sidebar({ isOpen, onNavigate, user }) {
           { label: "Attendance & academics", path: "/academic-management", icon: BookOpenCheck },
           { label: "Mentoring sessions", path: "/mentoring-sessions", icon: CalendarCheck2 },
           { label: "Student requests", path: "/requests", icon: MessageSquareText },
+          { label: "Department announcements", path: "/announcements", icon: Megaphone },
           { label: "Feedback", path: "/feedback", icon: MessageSquareText },
           { label: "Reports", path: "/reports", icon: FileText },
         ]
@@ -71,6 +74,7 @@ function Sidebar({ isOpen, onNavigate, user }) {
             { label: "Attendance & academics", path: "/academic-management", icon: BookOpenCheck },
             { label: "Feedback analytics", path: "/feedback", icon: MessageSquareText },
             { label: "Reports", path: "/reports", icon: FileText },
+            { label: "Institutional announcements", path: "/announcements", icon: Megaphone },
             { label: "Audit logs", path: "/admin/audit-logs", icon: ClipboardCheck },
           ]
         : [
@@ -78,6 +82,7 @@ function Sidebar({ isOpen, onNavigate, user }) {
             { label: "Attendance & academics", path: "/academic-management", icon: BookOpenCheck },
             { label: "Mentoring sessions", path: "/mentoring-sessions", icon: CalendarCheck2 },
             { label: "Student requests", path: "/requests", icon: MessageSquareText },
+            { label: "Department announcements", path: "/announcements", icon: Megaphone },
             { label: "Feedback trends", path: "/feedback", icon: MessageSquareText },
             { label: "Reports", path: "/reports", icon: FileText },
           ];

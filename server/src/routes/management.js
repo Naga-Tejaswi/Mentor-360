@@ -86,6 +86,7 @@ function safeUser(user) {
 async function audit(request, action, entityType, entityId, summary) {
   await AuditLog.create({
     actor: request.authUser._id,
+    actorRole: request.authUser.role,
     action,
     entityType,
     entityId: entityId.toString(),

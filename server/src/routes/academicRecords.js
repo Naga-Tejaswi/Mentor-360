@@ -15,6 +15,10 @@ import {
   recalculateSupportRiskAssessment,
   safeSupportRiskAssessment,
 } from "../services/supportRisk.js";
+import {
+  notifyAcademicConcern,
+  notifyAttendanceShortage,
+} from "../services/notifications.js";
 import { requireAuth } from "../middleware/auth.js";
 import { requireCsrf } from "../middleware/csrf.js";
 import {
@@ -823,7 +827,7 @@ export async function replaceAcademicData(
       }
       if (events.length) {
         await models.AuditLog.create(
-          events.map((event) => ({ ...event, actor: actor._id })),
+          events.map((event) => ({ ...event, actor: actor._id, actorRole: actor.role })),
           { session, ordered: true },
         );
       }
@@ -891,6 +895,7 @@ router.post("/subjects", requireCsrf, async (request, response) => {
       await AuditLog.create(
         [{
           actor: user._id,
+          actorRole: user.role,
           action: "subject.create",
           entityType: "Subject",
           entityId: idOf(subject),
@@ -1260,6 +1265,7 @@ router.post("/attendance/management", requireCsrf, async (request, response) => 
       inserted = await AttendanceRecord.insertMany(attributes, { ordered: true, session });
       await AuditLog.insertMany(inserted.map((record) => ({
         actor: request.authUser._id,
+        actorRole: request.authUser.role,
         action: "attendance.record.create",
         entityType: "AttendanceRecord",
         entityId: idOf(record),
@@ -1464,6 +1470,7 @@ router.post("/students/:studentId/attendance", requireCsrf, async (request, resp
       }], { session });
       await AuditLog.create([{
         actor: request.authUser._id,
+        actorRole: request.authUser.role,
         action: "attendance.record.create",
         entityType: "AttendanceRecord",
         entityId: idOf(record),
@@ -1477,6 +1484,7 @@ router.post("/students/:studentId/attendance", requireCsrf, async (request, resp
     await session.endSession();
   }
   await recalculateSupportRiskAssessment(student);
+  await notifyAttendanceShortage(student);
   response.status(201).json({
     data: {
       id: idOf(record),
@@ -1549,6 +1557,7 @@ router.patch(
         await record.save({ session });
         await AuditLog.create([{
           actor: request.authUser._id,
+          actorRole: request.authUser.role,
           action: "attendance.record.correct",
           entityType: "AttendanceRecord",
           entityId: idOf(record),
@@ -1571,6 +1580,7 @@ router.patch(
       await session.endSession();
     }
     await recalculateSupportRiskAssessment(student);
+    await notifyAttendanceShortage(student);
     response.json({
       data: {
         id: idOf(record),
@@ -1653,6 +1663,7 @@ router.post("/students/:studentId/attendance/import", requireCsrf, async (reques
       );
       await AuditLog.insertMany(inserted.map((record) => ({
         actor: request.authUser._id,
+        actorRole: request.authUser.role,
         action: "attendance.record.create",
         entityType: "AttendanceRecord",
         entityId: idOf(record),
@@ -1668,6 +1679,7 @@ router.post("/students/:studentId/attendance/import", requireCsrf, async (reques
     await session.endSession();
   }
   await recalculateSupportRiskAssessment(student);
+  await notifyAttendanceShortage(student);
   response.status(201).json({
     data: inserted.map((record) => ({
       id: idOf(record),
@@ -1696,6 +1708,10 @@ router.put("/students/:studentId/academics", requireCsrf, async (request, respon
   const payload = validateAcademicPayload(request.body);
   if (payload.error) return fail(response, 400, payload.error);
   await replaceAcademicData(student, request.authUser, payload);
+  await notifyAcademicConcern(
+    student,
+    payload.backlogCount > 0 || payload.records.some((record) => record.backlog === true),
+  );
   await recalculateSupportRiskAssessment(student);
   response.json({ data: await academicData(student) });
 });

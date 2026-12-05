@@ -454,6 +454,7 @@ router.patch(
     await feedback.save();
     await AuditLog.create({
       actor: request.authUser._id,
+      actorRole: request.authUser.role,
       action: "feedback.review_updated",
       entityType: "Feedback",
       entityId: feedback._id.toString(),

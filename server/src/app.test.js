@@ -8,6 +8,7 @@ import app, { getAllowedOrigins, isTransactionUnsupportedError } from "./app.js"
 import Department from "./models/Department.js";
 import AuditLog from "./models/AuditLog.js";
 import MentorAssignment from "./models/MentorAssignment.js";
+import Notification from "./models/Notification.js";
 import SemesterResult from "./models/SemesterResult.js";
 import Student from "./models/Student.js";
 import StudentAcademicSummary from "./models/StudentAcademicSummary.js";
@@ -970,6 +971,7 @@ describe("API", () => {
     const originalStudentFindOneAndUpdate = Student.findOneAndUpdate;
     const originalStudentFindOne = Student.findOne;
     const originalUserFindOneAndUpdate = User.findOneAndUpdate;
+    const originalNotificationUpdateOne = Notification.updateOne;
     const linkedUser = users.find((user) => user._id === ids.student);
     const profile = {
       _id: "64b000000000000000000101",
@@ -1004,6 +1006,7 @@ describe("API", () => {
       Object.assign(profile, update.$set);
       return profile;
     };
+    Notification.updateOne = async () => ({ upsertedCount: 0 });
     try {
       const response = await withCsrf(
         request(app).patch(`/api/students/${profile._id}`),
@@ -1062,6 +1065,7 @@ describe("API", () => {
       Student.findOneAndUpdate = originalStudentFindOneAndUpdate;
       Student.findOne = originalStudentFindOne;
       User.findOneAndUpdate = originalUserFindOneAndUpdate;
+      Notification.updateOne = originalNotificationUpdateOne;
     }
   });
 

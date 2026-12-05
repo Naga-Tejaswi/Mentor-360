@@ -4180,6 +4180,103 @@ a:focus-visible {
   gap: 8px;
 }
 
+.department-update-editor {
+  padding-bottom: 18px;
+}
+
+.department-update-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 14px;
+  padding: 0 18px;
+}
+
+.department-update-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.department-update-form input,
+.department-update-form select,
+.department-update-form textarea {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 8px 10px;
+  font: inherit;
+}
+
+.department-update-form textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.department-update-body {
+  grid-column: 1 / -1;
+}
+
+.department-update-list {
+  display: grid;
+  gap: 12px;
+  padding: 0 18px 18px;
+}
+
+.department-update-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 15px;
+}
+
+.department-update-card__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.department-update-card__heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.department-update-card__heading span,
+.department-update-card small {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.department-update-card p {
+  margin: 12px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.department-observations-grid {
+  align-items: start;
+}
+
+.department-observations-grid .leadership-privacy-note {
+  border-top: 0;
+}
+
 .notification-wrap {
   position: relative;
 }
@@ -4382,6 +4479,18 @@ a:focus-visible {
     height: 240px;
     padding-right: 5px;
     padding-left: 5px;
+  }
+
+  .department-update-form {
+    grid-template-columns: 1fr;
+  }
+
+  .department-update-body {
+    grid-column: auto;
+  }
+
+  .department-update-card__heading {
+    flex-direction: column;
   }
 
   .phase10-report-filters > label,

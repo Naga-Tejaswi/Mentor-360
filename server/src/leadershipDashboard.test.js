@@ -261,9 +261,25 @@ describe("Phase 9 leadership dashboards", () => {
     let sessionAggregateCount = 0;
     MentoringSession.aggregate = async () => {
       sessionAggregateCount += 1;
-      return sessionAggregateCount === 1
-        ? [{ _id: "Completed", count: 2 }, { _id: "Scheduled", count: 1 }, { _id: "In Progress", count: 1 }]
-        : [{ _id: { mentor: mentorId, status: "Completed" }, count: 2, lastActivityAt: new Date("2025-03-20") }];
+      if (sessionAggregateCount === 1) {
+        return [
+          { _id: "Completed", count: 2 },
+          { _id: "Scheduled", count: 1 },
+          { _id: "In Progress", count: 1 },
+        ];
+      }
+      if (sessionAggregateCount === 2) {
+        return [{
+          _id: { mentor: mentorId, status: "Completed" },
+          count: 2,
+          lastActivityAt: new Date("2025-03-20"),
+        }];
+      }
+      return [{
+        _id: { student: firstUserId, status: "Completed" },
+        count: 1,
+        lastSessionAt: new Date("2025-03-20"),
+      }];
     };
     let requestAggregateCount = 0;
     StudentRequest.aggregate = async () => {
@@ -296,12 +312,15 @@ describe("Phase 9 leadership dashboards", () => {
     assert.equal(monitoring.department.studentsWithBacklogs, 1);
     assert.equal(monitoring.department.pendingSupportRequests, 1);
     assert.equal(monitoring.department.pendingMentoringSessions, 2);
+    assert.equal(monitoring.department.studentsWithoutCompletedMentoringInPeriod, 1);
     assert.equal(monitoring.mentors[0].activeMentees, 2);
     assert.equal(monitoring.mentors[0].completedSessions, 2);
     assert.equal(monitoring.pagination.total, 1);
     assert.deepEqual(monitoring.students.map((student) => student.id), [studentProfileId.toString()]);
     assert.equal(monitoring.students[0].assignedMentor.name, "Morgan Mentor");
     assert.equal(monitoring.students[0].attendance.eligibilityStatus, "eligible");
+    assert.equal(monitoring.students[0].mentoring.completedSessionsInPeriod, 1);
+    assert.equal(monitoring.students[0].mentoring.noCompletedSessionInPeriod, false);
   });
 
   it("returns only aggregate principal data and uses accurate scoped aggregates", async () => {

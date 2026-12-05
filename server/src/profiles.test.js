@@ -28,6 +28,8 @@ import {
 } from "./routes/profiles.js";
 
 const departmentId = "64b000000000000000000010";
+const otherDepartmentId = "64b000000000000000000011";
+const hodUserId = "64b000000000000000000041";
 process.env.JWT_SECRET = "test-jwt-secret-that-is-long-enough-for-security";
 process.env.CSRF_SECRET = "test-csrf-secret-that-is-long-enough-for-security";
 process.env.NODE_ENV = "test";
@@ -68,6 +70,47 @@ describe("Phase 4 profile backend", () => {
     ]);
     assert.equal(student.status, 401);
     assert.equal(assignment.status, 401);
+  });
+
+  it("rejects HOD mentor assignment requests for a student outside the assigned department", async () => {
+    const originals = {
+      studentFindById: Student.findById,
+      userFindById: User.findById,
+    };
+    const hod = {
+      _id: hodUserId,
+      role: "HOD",
+      status: "active",
+      tokenVersion: 0,
+      department: departmentId,
+    };
+    const foreignStudent = {
+      _id: "64b000000000000000000021",
+      user: "64b000000000000000000022",
+      department: otherDepartmentId,
+      studentId: "REG-FOREIGN",
+      status: "active",
+    };
+    User.findById = (id) => mockQuery(id.toString() === hodUserId ? hod : null);
+    Student.findById = () => mockQuery(foreignStudent);
+    try {
+      const csrf = await csrfFor(hod);
+      const response = await request(app)
+        .post("/api/assignments")
+        .set("Cookie", csrf.cookie)
+        .set("X-CSRF-Token", csrf.token)
+        .send({
+          studentId: foreignStudent._id,
+          facultyId: "64b000000000000000000031",
+          assignmentDate: new Date().toISOString().slice(0, 10),
+        });
+
+      assert.equal(response.status, 403);
+      assert.match(response.body.message, /access to this department/);
+    } finally {
+      Student.findById = originals.studentFindById;
+      User.findById = originals.userFindById;
+    }
   });
 
   it("provisions a new mentor student only in the authenticated department and assigns the authenticated mentor", async () => {

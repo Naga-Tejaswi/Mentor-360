@@ -318,6 +318,7 @@ function safeNotification(item) {
 async function writeAudit(user, action, entityType, entityId, summary) {
   await AuditLog.create({
     actor: user._id,
+    actorRole: user.role,
     action,
     entityType,
     entityId: safeId(entityId),

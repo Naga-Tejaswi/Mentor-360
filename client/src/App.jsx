@@ -31,6 +31,7 @@ import StudentRequestsPage from "./pages/StudentRequestsPage.jsx";
 import SupportDashboard from "./pages/SupportDashboard.jsx";
 import MentorDashboardPage from "./pages/MentorDashboardPage.jsx";
 import LeadershipDashboard from "./pages/LeadershipDashboard.jsx";
+import DepartmentAnnouncementsPage from "./pages/DepartmentAnnouncementsPage.jsx";
 import ReportsPage from "./pages/ReportsPage.jsx";
 import AuditLogsPage from "./pages/AuditLogsPage.jsx";
 import FeedbackPage from "./pages/FeedbackPage.jsx";
@@ -186,6 +187,14 @@ function RoutedApp() {
         element={
           <ProtectedWorkspace roles={["Admin", "Principal", "HOD", "Faculty/Mentor", "Student"]} title="Reports">
             <ReportsPage />
+          </ProtectedWorkspace>
+        }
+      />
+      <Route
+        path="/announcements"
+        element={
+          <ProtectedWorkspace roles={["Principal", "HOD", "Faculty/Mentor", "Student"]} title="Announcements">
+            <DepartmentAnnouncementsPage />
           </ProtectedWorkspace>
         }
       />

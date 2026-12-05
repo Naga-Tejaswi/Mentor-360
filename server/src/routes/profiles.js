@@ -11,7 +11,10 @@ import SemesterResult from "../models/SemesterResult.js";
 import Student from "../models/Student.js";
 import StudentAcademicSummary from "../models/StudentAcademicSummary.js";
 import User from "../models/User.js";
-import { createNotification } from "../services/notifications.js";
+import {
+  createNotification,
+  notifyStudentProfileUpdated,
+} from "../services/notifications.js";
 import AttendanceRecord from "../models/AttendanceRecord.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { requireCsrf } from "../middleware/csrf.js";
@@ -179,6 +182,7 @@ function safeAssignment(assignment) {
 async function writeAudit(request, action, entityType, entityId, summary) {
   return AuditLog.create({
     actor: request.authUser._id,
+    actorRole: request.authUser.role,
     action,
     entityType,
     entityId: idOf(entityId),
@@ -1436,6 +1440,7 @@ router.patch("/students/:studentId", async (request, response) => {
     await writeAudit(request, action, "User", idOf(student.user), `Updated Student account ${linkedUser.email}.`);
   }
   await writeAudit(request, "student.update", "Student", updated._id, `Updated student ${updated.studentId}.`);
+  await notifyStudentProfileUpdated(updated, request.authUser);
   response.json({ data: safeStudent(updated) });
 });
 

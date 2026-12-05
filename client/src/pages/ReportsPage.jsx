@@ -8,11 +8,17 @@ const reportLabels = {
   assignments: "Mentor assignments",
   attendance: "Attendance summaries",
   academics: "Academic records",
+  backlogs: "Backlog records",
   sessions: "Mentoring sessions",
   requests: "Student requests",
   feedback: "Feedback analytics",
   "support-indicators": "Student-support indicators",
   departments: "Department summaries",
+  "institution-students": "Institution-wide student strength",
+  "institution-attendance": "Institution-wide attendance",
+  "institution-academics": "Institution-wide academic performance",
+  "mentor-activity": "Mentor activity",
+  "hod-monitoring": "HOD monitoring",
 };
 
 function initialDateRange() {
@@ -34,6 +40,10 @@ function reportParams(filters, page, format) {
     ...(filters.from ? { from: filters.from } : {}),
     ...(filters.to ? { to: filters.to } : {}),
     ...(filters.departmentId ? { departmentId: filters.departmentId } : {}),
+    ...(filters.academicYear ? { academicYear: filters.academicYear } : {}),
+    ...(filters.semester ? { semester: filters.semester } : {}),
+    ...(filters.section.trim() ? { section: filters.section.trim() } : {}),
+    ...(filters.mentorId ? { mentorId: filters.mentorId } : {}),
     ...(filters.search.trim() ? { search: filters.search.trim() } : {}),
     ...(filters.status ? { status: filters.status } : {}),
     page,
@@ -45,8 +55,18 @@ function reportParams(filters, page, format) {
 export default function ReportsPage() {
   const { user } = useAuth();
   const [available, setAvailable] = useState([]);
+  const [filterOptions, setFilterOptions] = useState({ departments: [], mentors: [] });
   const [reportType, setReportType] = useState("");
-  const [filters, setFilters] = useState({ ...initialDateRange(), departmentId: "", search: "", status: "" });
+  const [filters, setFilters] = useState({
+    ...initialDateRange(),
+    departmentId: "",
+    academicYear: "",
+    semester: "",
+    section: "",
+    mentorId: "",
+    search: "",
+    status: "",
+  });
   const [report, setReport] = useState(null);
   const [page, setPage] = useState(1);
   const [error, setError] = useState("");
@@ -57,12 +77,19 @@ export default function ReportsPage() {
 
   useEffect(() => {
     let active = true;
-    managementRequest("get", "/reports/types")
-      .then((response) => {
+    Promise.all([
+      managementRequest("get", "/reports/types"),
+      managementRequest("get", "/reports/filter-options"),
+    ])
+      .then(([response, options]) => {
         if (!active) return;
         const types = response.available ?? [];
         setAvailable(types);
         setReportType(types[0] ?? "");
+        setFilterOptions({
+          departments: options.departments ?? [],
+          mentors: options.mentors ?? [],
+        });
       })
       .catch((requestError) => {
         if (active) setError(requestError.response?.data?.message ?? "Could not load available reports.");
@@ -149,7 +176,41 @@ export default function ReportsPage() {
         <label>From<input aria-label="From date" name="from" type="date" value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value })} /></label>
         <label>To<input aria-label="To date" name="to" type="date" value={filters.to} onChange={(event) => setFilters({ ...filters, to: event.target.value })} /></label>
         {["Admin", "Principal"].includes(user.role) && (
-          <label>Department ID<input aria-label="Department filter" name="departmentId" placeholder="Optional department ID" value={filters.departmentId} onChange={(event) => setFilters({ ...filters, departmentId: event.target.value })} /></label>
+          <label>Department
+            <select aria-label="Department filter" value={filters.departmentId} onChange={(event) => setFilters({ ...filters, departmentId: event.target.value })}>
+              <option value="">All departments</option>
+              {filterOptions.departments.map((department) => <option key={department.id} value={department.id}>{department.name} ({department.code})</option>)}
+            </select>
+          </label>
+        )}
+        {["students", "institution-students", "attendance", "institution-attendance", "academics", "backlogs", "institution-academics", "support-indicators"].includes(reportType) && (
+          <label>Year of study
+            <select aria-label="Academic year filter" value={filters.academicYear} onChange={(event) => setFilters({ ...filters, academicYear: event.target.value })}>
+              <option value="">All years</option>
+              {Array.from({ length: 10 }, (_, index) => index + 1).map((year) => <option key={year} value={year}>{year}</option>)}
+            </select>
+          </label>
+        )}
+        {["students", "institution-students", "attendance", "institution-attendance", "academics", "backlogs", "institution-academics"].includes(reportType) && (
+          <>
+            <label>Semester
+              <select aria-label="Semester filter" value={filters.semester} onChange={(event) => setFilters({ ...filters, semester: event.target.value })}>
+                <option value="">All semesters</option>
+                {Array.from({ length: 20 }, (_, index) => index + 1).map((semester) => <option key={semester} value={semester}>{semester}</option>)}
+              </select>
+            </label>
+            {["students", "institution-students", "attendance", "institution-attendance", "backlogs"].includes(reportType) && (
+              <label>Section<input aria-label="Section filter" maxLength={40} value={filters.section} onChange={(event) => setFilters({ ...filters, section: event.target.value })} /></label>
+            )}
+          </>
+        )}
+        {["assignments", "mentor-activity", "sessions", "requests", "attendance", "academics", "backlogs"].includes(reportType) && (
+          <label>Mentor
+            <select aria-label="Mentor filter" value={filters.mentorId} onChange={(event) => setFilters({ ...filters, mentorId: event.target.value })}>
+              <option value="">All mentors</option>
+              {filterOptions.mentors.map((mentor) => <option key={mentor.id} value={mentor.id}>{mentor.name}</option>)}
+            </select>
+          </label>
         )}
         {reportType === "requests" && user.role !== "Principal" && (
           <label>Status

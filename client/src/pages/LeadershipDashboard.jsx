@@ -234,6 +234,7 @@ export default function LeadershipDashboard({ principalView = false }) {
           { label: "Requiring academic support", value: hodMonitoring.department.studentsRequiringAcademicSupport, caption: "High or very high available support indicators", icon: AlertTriangle },
           { label: "Pending support requests", value: hodMonitoring.department.pendingSupportRequests, caption: "Open or in progress", icon: MessageSquareText },
           { label: "Completed mentoring sessions", value: hodMonitoring.department.completedMentoringSessions, caption: `Of ${hodMonitoring.department.totalMentoringSessions} in the selected period`, icon: CheckCircle2 },
+          { label: "No completed session in period", value: hodMonitoring.department.studentsWithoutCompletedMentoringInPeriod, caption: "A follow-up flag, not a policy-based risk rating", icon: CalendarDays },
         ]
       : [
         { label: "Students", value: overall?.totals.students, caption: "Active department profiles", icon: GraduationCap },
@@ -582,7 +583,7 @@ export default function LeadershipDashboard({ principalView = false }) {
                       ? <>
                           <div className="table-scroll">
                             <table className="management-table">
-                              <thead><tr><th>Student</th><th>Registration no.</th><th>Email</th><th>Year / Section</th><th>Semester</th><th>Mentor</th><th>Attendance</th><th>Academic performance</th><th>Backlogs</th><th>Support status</th><th>Account</th></tr></thead>
+                              <thead><tr><th>Student</th><th>Registration no.</th><th>Email</th><th>Year / Section</th><th>Semester</th><th>Mentor</th><th>Attendance</th><th>Academic performance</th><th>Backlogs</th><th>Mentoring in period</th><th>Support status</th><th>Account</th></tr></thead>
                               <tbody>{hodMonitoring.students.map((student) => (
                                 <tr key={student.id}>
                                   <td><Link to={`/students/${student.id}`}>{student.name}</Link></td>
@@ -594,6 +595,12 @@ export default function LeadershipDashboard({ principalView = false }) {
                                   <td>{percentage(student.attendance.percentage)}{student.attendance.eligibilityStatus === "shortage" ? " · Shortage" : ""}</td>
                                   <td>{student.academicPerformance ? `${percentage(student.academicPerformance.percentage)} · SGPA ${student.academicPerformance.sgpa ?? "—"}` : "No results"}</td>
                                   <td>{student.backlogCount ?? "Not recorded"}</td>
+                                  <td>
+                                    {student.mentoring.completedSessionsInPeriod} completed
+                                    {student.mentoring.lastSessionAtInPeriod
+                                      ? ` · last ${new Date(student.mentoring.lastSessionAtInPeriod).toLocaleDateString()}`
+                                      : " · no completed session in period"}
+                                  </td>
                                   <td>{student.supportStatus}</td>
                                   <td>{student.accountStatus}</td>
                                 </tr>
@@ -634,6 +641,7 @@ export default function LeadershipDashboard({ principalView = false }) {
                     <Link className="button button--secondary" to="/faculty">View faculty</Link>
                     <Link className="button button--secondary" to="/mentor-assignments">Monitor assignments</Link>
                     <Link className="button button--secondary" to="/requests">Review requests</Link>
+                    <Link className="button button--secondary" to="/announcements">Announcements &amp; observations</Link>
                   </div>
                 </section>
                 <section className="management-panel">

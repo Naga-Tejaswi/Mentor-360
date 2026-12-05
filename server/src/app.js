@@ -16,6 +16,7 @@ import supportRiskRoutes from "./routes/supportRisk.js";
 import leadershipDashboardRoutes from "./routes/leadershipDashboard.js";
 import reportRoutes from "./routes/reports.js";
 import studentPortalRoutes from "./routes/studentPortal.js";
+import departmentAdministrationRoutes from "./routes/departmentAdministration.js";
 
 const app = express();
 export function getAllowedOrigins(environment = process.env) {
@@ -79,6 +80,7 @@ app.get("/api/health", (_request, response) => {
 
 app.use("/api/auth", authRoutes);
 app.use("/api", studentPortalRoutes);
+app.use("/api", departmentAdministrationRoutes);
 app.use("/api", academicRecordRoutes);
 app.use("/api", supportRoutes);
 app.use("/api", feedbackRoutes);

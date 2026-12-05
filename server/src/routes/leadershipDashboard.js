@@ -628,7 +628,7 @@ export async function collectHodMonitoring(department, filters, query) {
     .select("minimumAttendancePercentage")
     .lean();
   const [accounts, faculties, assignments, riskRows, academicSummaries, academicRecords, semesterResults,
-    attendanceRows, subjectAttendanceRows, sessionRows, mentorSessionRows, requestRows, mentorRequestRows,
+    attendanceRows, subjectAttendanceRows, sessionRows, mentorSessionRows, studentSessionRows, requestRows, mentorRequestRows,
     yearStrengthRows] = await Promise.all([
     userIds.length
       ? User.find({ _id: { $in: userIds }, role: "Student" }).select("_id status").lean()
@@ -696,6 +696,16 @@ export async function collectHodMonitoring(department, filters, query) {
           _id: { mentor: "$mentor", status: "$status" },
           count: { $sum: 1 },
           lastActivityAt: { $max: "$sessionDate" },
+        },
+      },
+    ]),
+    MentoringSession.aggregate([
+      { $match: { department: departmentId, ...dateMatch("sessionDate", filters) } },
+      {
+        $group: {
+          _id: { student: "$student", status: "$status" },
+          count: { $sum: 1 },
+          lastSessionAt: { $max: "$sessionDate" },
         },
       },
     ]),
@@ -784,6 +794,23 @@ export async function collectHodMonitoring(department, filters, query) {
       current.lastActivityAt = row.lastActivityAt;
     }
     sessionsByMentor.set(mentorId, current);
+  }
+  const sessionsByStudent = new Map();
+  for (const row of studentSessionRows) {
+    const studentUserId = idOf(row._id.student);
+    const current = sessionsByStudent.get(studentUserId) ?? {
+      completed: 0,
+      pending: 0,
+      total: 0,
+      lastSessionAt: null,
+    };
+    current.total += row.count;
+    if (row._id.status === "Completed") current.completed += row.count;
+    if (["Scheduled", "In Progress"].includes(row._id.status)) current.pending += row.count;
+    if (row.lastSessionAt && (!current.lastSessionAt || row.lastSessionAt > current.lastSessionAt)) {
+      current.lastSessionAt = row.lastSessionAt;
+    }
+    sessionsByStudent.set(studentUserId, current);
   }
   const riskCategoryCounts = new Map();
   let studentsRequiringSupport = 0;
@@ -950,6 +977,12 @@ export async function collectHodMonitoring(department, filters, query) {
     const result = latestResultByStudent.get(key);
     const assignment = assignmentsByStudent.get(idOf(student.user));
     const mentor = assignment ? mentorById.get(idOf(assignment.mentor)) : null;
+    const mentoring = sessionsByStudent.get(idOf(student.user)) ?? {
+      completed: 0,
+      pending: 0,
+      total: 0,
+      lastSessionAt: null,
+    };
     const backlogCount = backlogSummaryByStudent.has(key)
       ? backlogSummaryByStudent.get(key)
       : academicRecords.length && academicRecords.filter((row) => idOf(row.student) === key)
@@ -998,6 +1031,13 @@ export async function collectHodMonitoring(department, filters, query) {
         semester: result.semester,
       } : null,
       backlogCount,
+      mentoring: {
+        completedSessionsInPeriod: mentoring.completed,
+        pendingSessionsInPeriod: mentoring.pending,
+        totalSessionsInPeriod: mentoring.total,
+        lastSessionAtInPeriod: mentoring.lastSessionAt,
+        noCompletedSessionInPeriod: mentoring.completed === 0,
+      },
       supportStatus,
       supportScore: risk?.score ?? null,
     };
@@ -1024,6 +1064,8 @@ export async function collectHodMonitoring(department, filters, query) {
     studentsWithBacklogs: [...backlogSummaryByStudent.values()].filter((count) => count > 0).length +
       profiles.filter((student) => !backlogSummaryByStudent.has(idOf(student._id)) &&
         (backlogRecordsByStudent.get(idOf(student._id)) ?? 0) > 0).length,
+    studentsWithoutCompletedMentoringInPeriod: profiles.filter((student) =>
+      (sessionsByStudent.get(idOf(student.user))?.completed ?? 0) === 0).length,
     studentsRequiringAcademicSupport: studentsRequiringSupport,
     pendingSupportRequests: openRequests,
     completedMentoringSessions: completedSessions,
@@ -1143,6 +1185,7 @@ router.get(
     const dashboard = await collectLeadershipDashboard(departments, filters);
     await AuditLog.create({
       actor: request.authUser._id,
+      actorRole: request.authUser.role,
       action: "dashboard.hod.report.export",
       entityType: "Department",
       entityId: idOf(departments[0]._id),

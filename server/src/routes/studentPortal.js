@@ -689,6 +689,7 @@ router.patch("/student/profile", requireCsrf, async (request, response) => {
   const department = await Department.findById(student.department).select("name code").lean();
   await AuditLog.create({
     actor: request.authUser._id,
+    actorRole: request.authUser.role,
     action: "student.profile_updated",
     entityType: "Student",
     entityId: student._id.toString(),
@@ -748,6 +749,7 @@ router.post("/student/change-password", requireCsrf, async (request, response) =
   response.cookie("mentor_session", signAccessToken(user), getSessionCookieOptions());
   await AuditLog.create({
     actor: user._id,
+    actorRole: user.role,
     action: "user.password_changed",
     entityType: "User",
     entityId: user._id.toString(),
@@ -905,6 +907,7 @@ router.post("/student/mentoring-sessions/:sessionId/feedback", requireCsrf, asyn
   await session.save();
   await AuditLog.create({
     actor: request.authUser._id,
+    actorRole: request.authUser.role,
     action: "mentoring-session.feedback_submitted",
     entityType: "MentoringSession",
     entityId: idOf(session),

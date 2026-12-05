@@ -64,7 +64,7 @@ export default function AuditLogsPage() {
           ? <div className="loading-panel" role="status">Loading audit logs…</div>
           : items.length === 0
             ? <div className="empty-state"><ClipboardCheck size={22} /><strong>No audit events found</strong><span>Events will appear here as authorized actions occur.</span></div>
-            : <div className="table-scroll"><table className="management-table"><thead><tr><th>Timestamp</th><th>Actor</th><th>Action</th><th>Entity</th><th>Summary</th></tr></thead><tbody>{items.map((item) => <tr key={item.id}><td>{new Date(item.timestamp).toLocaleString()}</td><td>{item.actor ? `${item.actor.name} · ${item.actor.role}` : "Unknown user"}</td><td>{item.action}</td><td>{item.entityType} · {item.entityId}</td><td>{item.summary}</td></tr>)}</tbody></table></div>}
+            : <div className="table-scroll"><table className="management-table"><thead><tr><th>Timestamp</th><th>Actor</th><th>Action</th><th>Entity</th><th>Summary</th></tr></thead><tbody>{items.map((item) => <tr key={item.id}><td>{new Date(item.timestamp).toLocaleString()}</td><td>{item.actor ? `${item.actor.name} · ${item.actorRole ?? item.actor.role}` : `Unknown user · ${item.actorRole ?? "Unknown"}`}</td><td>{item.action}</td><td>{item.entityType} · {item.entityId}</td><td>{item.summary}</td></tr>)}</tbody></table></div>}
         {pagination?.pages > 1 && <div className="pagination-row"><span>Page {pagination.page} of {pagination.pages}</span><button className="button" disabled={page <= 1 || loading} onClick={() => load(page - 1)} type="button">Previous</button><button className="button" disabled={page >= pagination.pages || loading} onClick={() => load(page + 1)} type="button">Next</button></div>}
       </section>
     </div>

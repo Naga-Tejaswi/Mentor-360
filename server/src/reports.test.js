@@ -38,7 +38,9 @@ describe("Phase 10 reports", () => {
   const originalFindById = User.findById;
   const originalStudentCount = Student.countDocuments;
   const originalStudentFind = Student.find;
+  const originalStudentAggregate = Student.aggregate;
   const originalDepartmentExists = Department.exists;
+  const originalDepartmentFind = Department.find;
   const originalAuditCreate = AuditLog.create;
   const originalAuditFind = AuditLog.find;
   const originalAuditCount = AuditLog.countDocuments;
@@ -47,7 +49,9 @@ describe("Phase 10 reports", () => {
     User.findById = originalFindById;
     Student.countDocuments = originalStudentCount;
     Student.find = originalStudentFind;
+    Student.aggregate = originalStudentAggregate;
     Department.exists = originalDepartmentExists;
+    Department.find = originalDepartmentFind;
     AuditLog.create = originalAuditCreate;
     AuditLog.find = originalAuditFind;
     AuditLog.countDocuments = originalAuditCount;
@@ -65,6 +69,10 @@ describe("Phase 10 reports", () => {
     assert.match(parseReportFilters({ page: "0" }).error, /positive integer/);
     assert.match(parseReportFilters({ limit: "101" }).error, /from 1 to 100/);
     assert.match(parseReportFilters({ departmentId: "nope" }).error, /valid ID/);
+    assert.equal(parseReportFilters({ academicYear: "3", semester: "5", section: "B" }).academicYear, 3);
+    assert.match(parseReportFilters({ academicYear: "11" }).error, /from 1 to 10/);
+    assert.match(parseReportFilters({ semester: "x" }).error, /semester must be an integer/);
+    assert.match(parseReportFilters({ mentorId: "invalid" }).error, /mentorId must be a valid ID/);
     assert.match(parseReportFilters({ from: "2026-10-31", to: "2026-10-30" }).error, /cannot be later/);
   });
 
@@ -187,5 +195,70 @@ describe("Phase 10 reports", () => {
     assert.equal(allowed.status, 200);
     assert.equal(allowed.body.items[0].action, "user.role_changed");
     assert.equal(JSON.stringify(allowed.body).includes("passwordHash"), false);
+
+    const csrf = await request(app).get("/api/auth/csrf");
+    const csrfCookie = csrf.headers["set-cookie"][0].split(";")[0];
+    const immutable = await request(app)
+      .post("/api/admin/audit-logs")
+      .set("Cookie", `${csrfCookie}; ${sessionCookie(admin)}`)
+      .set("X-CSRF-Token", csrf.body.csrfToken)
+      .send({ action: "delete", entityId: principalId });
+    assert.equal(immutable.status, 405);
+    assert.match(immutable.body.message, /append-only/);
+
+    User.findById = () => mockQuery(hod);
+    const forbiddenMutation = await request(app)
+      .post("/api/admin/audit-logs")
+      .set("Cookie", `${csrfCookie}; ${sessionCookie(hod)}`)
+      .set("X-CSRF-Token", csrf.body.csrfToken)
+      .send({ action: "delete", entityId: principalId });
+    assert.equal(forbiddenMutation.status, 403);
+  });
+
+  it("returns Principal institutional student reports as filtered aggregates only", async () => {
+    const principal = {
+      _id: principalId,
+      role: "Principal",
+      status: "active",
+      tokenVersion: 0,
+    };
+    const department = { _id: departmentId, name: "Computing" };
+    let studentMatch;
+    let auditEvent;
+    User.findById = () => mockQuery(principal);
+    Student.find = (filter) => {
+      assert.equal(filter.academicYear, 2);
+      assert.equal(filter.section, "A");
+      return mockQuery([]);
+    };
+    Student.aggregate = async (pipeline) => {
+      studentMatch = pipeline[0].$match;
+      return [{
+        _id: { department: departmentId, academicYear: 2, section: "A" },
+        students: 12,
+      }];
+    };
+    Department.find = () => mockQuery([department]);
+    AuditLog.create = async (event) => {
+      auditEvent = event;
+      return event;
+    };
+
+    const response = await request(app)
+      .get("/api/reports/institution-students?academicYear=2&section=A")
+      .set("Cookie", sessionCookie(principal));
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.aggregateOnly, true);
+    assert.deepEqual(response.body.items, [{
+      department: "Computing",
+      academicYear: 2,
+      section: "A",
+      students: 12,
+    }]);
+    assert.equal(studentMatch.academicYear, 2);
+    assert.equal(studentMatch.section, "A");
+    assert.equal(auditEvent.actorRole, "Principal");
+    assert.doesNotMatch(JSON.stringify(response.body), /studentId|fullName|email/);
   });
 });
